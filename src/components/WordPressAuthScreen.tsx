@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -112,8 +112,8 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
 }) => {
   const [siteInput, setSiteInput] = useState(wpUrl);
 
-  // Logged-out auth tabs: mobile+OTP quick auth (default) vs password login
-  const [authTab, setAuthTab] = useState<'otp' | 'password'>('otp');
+  // Logged-out auth tabs: password login (default) vs mobile+OTP quick auth
+  const [authTab, setAuthTab] = useState<'otp' | 'password'>('password');
   const [otpMobile, setOtpMobile] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -164,6 +164,12 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const wpUserId = wpUser?.id ?? 0;
+  const wpUserRef = useRef<WordPressUser | null>(wpUser);
+  wpUserRef.current = wpUser;
+  const onUpdateUserRef = useRef(onUpdateUser);
+  onUpdateUserRef.current = onUpdateUser;
+
   const syncEditFieldsFromUser = useCallback((user: WordPressUser) => {
     setEditFirstName(user.firstName || '');
     setEditLastName(user.lastName || '');
@@ -178,18 +184,18 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    if (wpUser) {
-      syncEditFieldsFromUser(wpUser);
+    if (wpUserRef.current) {
+      syncEditFieldsFromUser(wpUserRef.current);
     }
-  }, [wpUser, syncEditFieldsFromUser]);
+  }, [wpUserId, syncEditFieldsFromUser]);
 
   const loadAccountProfile = useCallback(async () => {
-    if (!wpUrl || !wpUser) return;
+    if (!wpUrl || !wpUserId) return;
     setProfileLoading(true);
     try {
       const me = await fetchAccountMe(wpUrl);
       if (me?.user) {
-        onUpdateUser?.(me.user);
+        onUpdateUserRef.current?.(me.user);
         syncEditFieldsFromUser(me.user);
       }
     } catch {
@@ -197,10 +203,10 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
     } finally {
       setProfileLoading(false);
     }
-  }, [wpUrl, wpUser, onUpdateUser, syncEditFieldsFromUser]);
+  }, [wpUrl, wpUserId, syncEditFieldsFromUser]);
 
   const loadOrders = useCallback(async () => {
-    if (!wpUrl || !wpUser) return;
+    if (!wpUrl || !wpUserId) return;
     setOrdersLoading(true);
     try {
       const res = await fetchUserOrders(wpUrl);
@@ -211,16 +217,16 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
     } finally {
       setOrdersLoading(false);
     }
-  }, [wpUrl, wpUser]);
+  }, [wpUrl, wpUserId]);
 
   useEffect(() => {
-    if (!wpUser || !wpUrl) return;
+    if (!wpUserId || !wpUrl) return;
     if (accountTab === 'orders') {
       void loadOrders();
     } else if (accountTab === 'profile') {
       void loadAccountProfile();
     }
-  }, [wpUser, wpUrl, accountTab, refreshTrigger, loadOrders, loadAccountProfile]);
+  }, [wpUserId, wpUrl, accountTab, refreshTrigger, loadOrders, loadAccountProfile]);
 
   useEffect(() => {
     if (resendCountdown <= 0) return;
@@ -708,10 +714,10 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
                     type="button"
                     onClick={handleLogoutClick}
                     disabled={loading}
-                    className="min-h-[42px] px-3 rounded-2xl bg-[#FEE2E2] hover:bg-rose-200 border-b-4 border-[#FCA5A5] text-[#991B1B] font-extrabold text-xs inline-flex items-center gap-1.5"
+                    className="min-h-[42px] px-3.5 rounded-2xl bg-[#FEE2E2] hover:bg-rose-200 border-b-4 border-[#FCA5A5] text-[#991B1B] font-extrabold text-xs inline-flex items-center gap-1.5"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>خروج</span>
+                    <span>خروج از حساب</span>
                   </button>
                 </div>
               </div>
@@ -1256,22 +1262,6 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setAuthTab('otp');
-                    resetForgotPasswordFlow();
-                    setErrorMsg(null);
-                  }}
-                  className={`min-h-[46px] px-2.5 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                    authTab === 'otp'
-                      ? 'bg-[#2574F5] text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/50'
-                  }`}
-                >
-                  <Smartphone className="w-4 h-4 shrink-0" />
-                  <span>ورود / ثبت‌نام با موبایل</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
                     setAuthTab('password');
                     resetForgotPasswordFlow();
                     setErrorMsg(null);
@@ -1284,6 +1274,22 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
                 >
                   <KeyRound className="w-4 h-4 shrink-0" />
                   <span>ورود با رمز عبور</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('otp');
+                    resetForgotPasswordFlow();
+                    setErrorMsg(null);
+                  }}
+                  className={`min-h-[46px] px-2.5 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                    authTab === 'otp'
+                      ? 'bg-[#2574F5] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/50'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <span>ورود / ثبت‌نام با موبایل</span>
                 </button>
               </div>
 

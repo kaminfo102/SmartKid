@@ -4,6 +4,8 @@ import {
   Award,
   Car,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   ExternalLink,
   Flame,
@@ -313,6 +315,29 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [clientIp, setClientIp] = useState<string | null>(null);
   const [ipLoading, setIpLoading] = useState(false);
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+  const [abacusDockCollapsed, setAbacusDockCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('kn_abacus_dock_collapsed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleAbacusDock = () => {
+    audioEngine.play('uiTap');
+    setAbacusDockCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem('kn_abacus_dock_collapsed_v1', next ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return next;
+    });
+  };
 
   const safeLogoUrl = sanitizeHttpsBrandingUrl(appLogoUrl);
   const resolvedAppTitle = appTitle?.trim() || 'کودک نابغه';
@@ -1160,114 +1185,167 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         </div>
       )}
 
-      {/* Floating Quick-Access 3D Abacus Button */}
-      <motion.button
-        type="button"
-        onClick={() => {
-          audioEngine.play('uiTap');
-          onOpenFreeAbacus();
-        }}
-        initial={reducedMotion ? false : { opacity: 0, scale: 0.9 }}
-        animate={reducedMotion ? undefined : { opacity: 1, scale: 1 }}
-        whileHover={reducedMotion ? undefined : { y: -3, scale: 1.03 }}
-        whileTap={reducedMotion ? undefined : { scale: 0.96 }}
-        transition={{ duration: 0.2 }}
-        aria-label="دسترسی سریع به چرتکه سه‌بعدی"
-        title="باز کردن چرتکه سه‌بعدی"
-        className="fixed bottom-20 left-3.5 md:bottom-7 md:left-7 z-40 group flex items-center gap-2.5 rounded-3xl bg-gradient-to-br from-[#1C2522] via-[#263630] to-[#121917] border-2 border-[#E6C35C] border-b-4 border-b-[#9E7C22] pl-3.5 pr-2.5 py-2 shadow-[0_14px_30px_-8px_rgba(20,28,25,0.65)] hover:border-[#F8DC81] focus:outline-none focus:ring-4 focus:ring-amber-400/40"
+      {/* Edge-Docked Collapsible Quick-Access 3D Abacus Image Button */}
+      <div
+        dir="ltr"
+        className="fixed bottom-20 left-0 md:bottom-7 md:left-0 z-40 flex items-center"
       >
-        <div className="w-10 h-10 rounded-2xl bg-[#101513] border border-[#D9B54C]/70 flex items-center justify-center shrink-0 shadow-inner">
-          <svg aria-hidden="true" viewBox="0 0 48 32" className="w-8 h-6">
-            <rect
-              x="2"
-              y="3"
-              width="44"
-              height="26"
-              rx="3"
-              fill="#181A1F"
-              stroke="#E6C35C"
-              strokeWidth="2.2"
-            />
-            <line
-              x1="4"
-              y1="12"
-              x2="44"
-              y2="12"
-              stroke="#525B66"
-              strokeWidth="2"
-            />
-            <line x1="12" y1="5" x2="12" y2="27" stroke="#30363E" strokeWidth="1.4" />
-            <line x1="24" y1="5" x2="24" y2="27" stroke="#30363E" strokeWidth="1.4" />
-            <line x1="36" y1="5" x2="36" y2="27" stroke="#30363E" strokeWidth="1.4" />
-            <ellipse cx="12" cy="8.5" rx="3.4" ry="2" fill="#F4F6F9" />
-            <ellipse cx="24" cy="8.5" rx="3.4" ry="2" fill="#EE5267" />
-            <ellipse cx="36" cy="8.5" rx="3.4" ry="2" fill="#F4F6F9" />
-            <ellipse cx="12" cy="18" rx="3.4" ry="2" fill="#F4F6F9" />
-            <ellipse cx="24" cy="18" rx="3.4" ry="2" fill="#EE5267" />
-            <ellipse cx="36" cy="18" rx="3.4" ry="2" fill="#F4F6F9" />
-            <ellipse cx="12" cy="23.5" rx="3.4" ry="2" fill="#F4F6F9" />
-            <ellipse cx="24" cy="23.5" rx="3.4" ry="2" fill="#F4F6F9" />
-            <ellipse cx="36" cy="23.5" rx="3.4" ry="2" fill="#EE5267" />
-          </svg>
-        </div>
-        <div className="text-right">
-          <div className="text-xs sm:text-sm font-black text-amber-300 leading-tight whitespace-nowrap">
-            چرتکه ۳بعدی
-          </div>
-          <div className="text-[10px] font-bold text-slate-200/80 leading-tight whitespace-nowrap">
-            شروع سریع
-          </div>
-        </div>
-      </motion.button>
+        {abacusDockCollapsed ? (
+          <motion.button
+            type="button"
+            onClick={toggleAbacusDock}
+            initial={reducedMotion ? false : { opacity: 0, x: -16 }}
+            animate={reducedMotion ? undefined : { opacity: 1, x: 0 }}
+            whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+            transition={{ duration: 0.18 }}
+            aria-label="نمایش دکمه چرتکه"
+            title="نمایش چرتکه سه‌بعدی"
+            className="h-11 w-8 rounded-r-2xl rounded-l-none bg-[#1C2522]/95 hover:bg-[#263630] border-2 border-l-0 border-[#E6C35C] border-b-4 border-b-[#9E7C22] text-amber-300 flex items-center justify-center shadow-[0_10px_22px_-6px_rgba(20,28,25,0.6)] focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </motion.button>
+        ) : (
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, x: -24 }}
+            animate={reducedMotion ? undefined : { opacity: 1, x: 0 }}
+            transition={{ duration: 0.2 }}
+            className="flex items-center pl-1"
+          >
+            <motion.button
+              type="button"
+              onClick={() => {
+                audioEngine.play('uiTap');
+                onOpenFreeAbacus();
+              }}
+              whileHover={reducedMotion ? undefined : { scale: 1.03 }}
+              whileTap={reducedMotion ? undefined : { scale: 0.96 }}
+              aria-label="باز کردن چرتکه سه‌بعدی"
+              title="چرتکه سه‌بعدی"
+              className="w-[126px] h-[42px] sm:w-[144px] sm:h-[46px] rounded-2xl bg-[#101513] border-2 border-[#E6C35C] border-b-4 border-b-[#9E7C22] p-0.5 overflow-hidden shadow-[0_12px_26px_-8px_rgba(20,28,25,0.65)] hover:border-[#F8DC81] focus:outline-none focus:ring-4 focus:ring-amber-400/40 shrink-0"
+            >
+              <img
+                src="/assets/aistudio/image_f710d8b5.png"
+                alt="چرتکه سه‌بعدی"
+                className="w-full h-full object-cover rounded-[11px]"
+              />
+            </motion.button>
+            <button
+              type="button"
+              onClick={toggleAbacusDock}
+              aria-label="جمع کردن دکمه چرتکه"
+              title="جمع کردن"
+              className="-ml-1 h-9 w-6 rounded-r-xl rounded-l-none bg-[#1C2522]/95 hover:bg-[#2B3934] border border-l-0 border-[#E6C35C]/80 text-amber-300 flex items-center justify-center shadow-md transition-colors"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </div>
 
       {/* Ergonomic Mobile Bottom Navigation Dock */}
       <nav
         aria-label="منوی سریع پایین صفحه"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 border-t-2 border-[#EEDCC5] dark:border-slate-800 px-2 flex items-center justify-around gap-1 shadow-[0_-8px_20px_-8px_rgba(140,85,35,0.2)]"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 overflow-visible bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t-2 border-[#EEDCC5] dark:border-slate-800 px-2 flex items-end justify-around gap-1 shadow-[0_-8px_20px_-8px_rgba(140,85,35,0.2)]"
       >
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="flex-1 min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[#5472EB] dark:text-sky-400 font-extrabold text-[11px] whitespace-nowrap shrink-0"
+          className="flex-1 h-full rounded-xl flex flex-col items-center justify-end pb-1.5 gap-1 text-[#5472EB] dark:text-sky-400 font-extrabold text-[11px] whitespace-nowrap shrink-0"
         >
           <Home className="w-5 h-5" />
-          <span>خانه</span>
+          <span className="leading-none">خانه</span>
         </button>
 
         <button
           type="button"
           onClick={onContinueMap}
-          className="flex-1 min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 hover:text-[#4BB543] font-bold text-[11px] whitespace-nowrap shrink-0"
+          className="flex-1 h-full rounded-xl flex flex-col items-center justify-end pb-1.5 gap-1 text-slate-600 dark:text-slate-300 hover:text-[#4BB543] font-bold text-[11px] whitespace-nowrap shrink-0"
         >
           <Map className="w-5 h-5" />
-          <span>نقشه</span>
+          <span className="leading-none">نقشه</span>
         </button>
 
         <button
           type="button"
-          onClick={onOpenFreeAbacus}
-          className="flex-1 min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-amber-300 hover:text-amber-600 font-extrabold text-[11px] whitespace-nowrap shrink-0"
+          onClick={() => {
+            audioEngine.play('uiTap');
+            onOpenFreeAbacus();
+          }}
+          aria-label="باز کردن چرتکه"
+          className="flex-1 relative h-full flex flex-col items-center justify-end pb-1.5 gap-1 text-amber-800 dark:text-amber-300 font-black text-[11px] whitespace-nowrap shrink-0 group focus:outline-none"
         >
-          <Sparkles className="w-5 h-5 text-amber-500" />
-          <span>چرتکه</span>
+          <span className="w-14 h-14 rounded-2xl bg-gradient-to-b from-[#25352F] via-[#1A2420] to-[#101614] border-2 border-[#E6C35C] border-b-[4px] border-b-[#9E7C22] ring-4 ring-white dark:ring-slate-900 shadow-[0_10px_22px_-6px_rgba(20,28,25,0.6)] flex items-center justify-center transition-transform duration-150 group-hover:-translate-y-0.5 group-active:translate-y-0.5">
+            <svg
+              viewBox="0 0 40 32"
+              className="w-9 h-7 drop-shadow-sm"
+              aria-hidden="true"
+            >
+              {/* Soroban Frame */}
+              <rect
+                x="2"
+                y="3"
+                width="36"
+                height="26"
+                rx="3.5"
+                fill="#8B5A2B"
+                stroke="#F5D061"
+                strokeWidth="2"
+              />
+              <rect x="4.5" y="5.5" width="31" height="21" rx="1.5" fill="#18201D" />
+
+              {/* Vertical Rods */}
+              <line x1="9.5" y1="5.5" x2="9.5" y2="26.5" stroke="#D4AF37" strokeWidth="1.2" opacity="0.85" />
+              <line x1="16.5" y1="5.5" x2="16.5" y2="26.5" stroke="#D4AF37" strokeWidth="1.2" opacity="0.85" />
+              <line x1="23.5" y1="5.5" x2="23.5" y2="26.5" stroke="#D4AF37" strokeWidth="1.2" opacity="0.85" />
+              <line x1="30.5" y1="5.5" x2="30.5" y2="26.5" stroke="#D4AF37" strokeWidth="1.2" opacity="0.85" />
+
+              {/* Reckoning Bar (Beam) */}
+              <rect x="4" y="11" width="32" height="2.2" fill="#F5D061" />
+
+              {/* Heaven Beads (Upper 5-value beads) */}
+              <ellipse cx="9.5" cy="7.9" rx="2.7" ry="1.5" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+              <ellipse cx="16.5" cy="9.4" rx="2.7" ry="1.5" fill="#FB7185" stroke="#881337" strokeWidth="0.6" />
+              <ellipse cx="23.5" cy="7.9" rx="2.7" ry="1.5" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+              <ellipse cx="30.5" cy="9.4" rx="2.7" ry="1.5" fill="#FB7185" stroke="#881337" strokeWidth="0.6" />
+
+              {/* Earth Beads (Lower 1-value beads) */}
+              {/* Rod 1 */}
+              <ellipse cx="9.5" cy="15.2" rx="2.7" ry="1.45" fill="#FFF7ED" stroke="#9A3412" strokeWidth="0.6" />
+              <ellipse cx="9.5" cy="18.6" rx="2.7" ry="1.45" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+              <ellipse cx="9.5" cy="24.3" rx="2.7" ry="1.45" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+              {/* Rod 2 */}
+              <ellipse cx="16.5" cy="15.2" rx="2.7" ry="1.45" fill="#FB7185" stroke="#881337" strokeWidth="0.6" />
+              <ellipse cx="16.5" cy="21.1" rx="2.7" ry="1.45" fill="#FFF7ED" stroke="#9A3412" strokeWidth="0.6" />
+              <ellipse cx="16.5" cy="24.3" rx="2.7" ry="1.45" fill="#FFF7ED" stroke="#9A3412" strokeWidth="0.6" />
+              {/* Rod 3 */}
+              <ellipse cx="23.5" cy="18.2" rx="2.7" ry="1.45" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+              <ellipse cx="23.5" cy="21.3" rx="2.7" ry="1.45" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+              <ellipse cx="23.5" cy="24.4" rx="2.7" ry="1.45" fill="#FFF7ED" stroke="#9A3412" strokeWidth="0.6" />
+              {/* Rod 4 */}
+              <ellipse cx="30.5" cy="15.2" rx="2.7" ry="1.45" fill="#FFF7ED" stroke="#9A3412" strokeWidth="0.6" />
+              <ellipse cx="30.5" cy="18.3" rx="2.7" ry="1.45" fill="#FB7185" stroke="#881337" strokeWidth="0.6" />
+              <ellipse cx="30.5" cy="24.3" rx="2.7" ry="1.45" fill="#FBBF24" stroke="#78350F" strokeWidth="0.6" />
+            </svg>
+          </span>
+          <span className="leading-none">چرتکه</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenLeaderboard}
-          className="flex-1 min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 hover:text-amber-600 font-bold text-[11px] whitespace-nowrap shrink-0"
+          className="flex-1 h-full rounded-xl flex flex-col items-center justify-end pb-1.5 gap-1 text-slate-600 dark:text-slate-300 hover:text-amber-600 font-bold text-[11px] whitespace-nowrap shrink-0"
         >
           <Trophy className="w-5 h-5" />
-          <span>قهرمانان</span>
+          <span className="leading-none">قهرمانان</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenShop}
-          className="flex-1 min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 hover:text-amber-600 font-bold text-[11px] whitespace-nowrap shrink-0"
+          className="flex-1 h-full rounded-xl flex flex-col items-center justify-end pb-1.5 gap-1 text-slate-600 dark:text-slate-300 hover:text-amber-600 font-bold text-[11px] whitespace-nowrap shrink-0"
         >
           <ShoppingBag className="w-5 h-5" />
-          <span>فروشگاه</span>
+          <span className="leading-none">فروشگاه</span>
         </button>
       </nav>
     </div>

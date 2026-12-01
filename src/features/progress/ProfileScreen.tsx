@@ -4,9 +4,13 @@ import {
   Award,
   Check,
   Edit3,
+  Loader2,
+  LogIn,
+  LogOut,
   Plus,
   Star,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import type {
@@ -14,8 +18,10 @@ import type {
   DigitDisplayMode,
   LessonDefinition,
   SkillKey,
+  WordPressUser,
 } from '../../types/app';
 import { formatNumber } from '../../lib/numbers';
+import { logoutWordPress } from '../../lib/wordpressApi';
 import { AvatarGraphic } from '../../components/MascotDana';
 import {
   ChildAvatarEditorModal,
@@ -29,6 +35,8 @@ interface ProfileScreenProps {
   digitMode: DigitDisplayMode;
   lessons?: LessonDefinition[];
   initialTab?: 'details' | 'profiles';
+  wpUser?: WordPressUser | null;
+  wpUrl?: string;
   onSelectProfile: (id: string) => void;
   onCreateProfile: (payload: ChildAvatarSavePayload) => Promise<void> | void;
   onUpdateProfile: (
@@ -38,6 +46,8 @@ interface ProfileScreenProps {
   onDeleteProfile: (profileId: string) => Promise<void> | void;
   onPracticeSkill?: (skill: SkillKey) => void;
   onOpenShop?: () => void;
+  onLogout?: () => void;
+  onOpenLogin?: () => void;
   onBack: () => void;
 }
 
@@ -47,12 +57,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   digitMode,
   lessons,
   initialTab = 'details',
+  wpUser = null,
+  wpUrl = '',
   onSelectProfile,
   onCreateProfile,
   onUpdateProfile,
   onDeleteProfile,
   onPracticeSkill,
   onOpenShop,
+  onLogout,
+  onOpenLogin,
   onBack,
 }) => {
   const [tab, setTab] = useState<'details' | 'profiles'>(initialTab);
@@ -61,6 +75,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   >(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     setTab(initialTab);
@@ -84,26 +99,101 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
+  const handleLogoutClick = async () => {
+    if (!onLogout || loggingOut) return;
+    setLoggingOut(true);
+    try {
+      if (wpUrl) {
+        await logoutWordPress(wpUrl).catch(() => {});
+      }
+      onLogout();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F5E4CE] dark:bg-slate-950 flex flex-col">
-      <header className="sticky top-0 z-20 bg-gradient-to-b from-[#F49A67] to-[#F8BA88] dark:from-slate-900 dark:to-slate-900 border-b-2 border-[#E3B488] dark:border-slate-800 px-4 h-16 flex items-center justify-between">
+      <header className="sticky top-0 z-20 bg-gradient-to-b from-[#F49A67] to-[#F8BA88] dark:from-slate-900 dark:to-slate-900 border-b-2 border-[#E3B488] dark:border-slate-800 px-4 h-16 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
           aria-label="بازگشت"
-          className="min-h-[44px] min-w-[44px] rounded-2xl bg-white/95 hover:bg-white dark:bg-slate-800 border-b-4 border-[#DFC6A8] dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200"
+          className="min-h-[44px] min-w-[44px] rounded-2xl bg-white/95 hover:bg-white dark:bg-slate-800 border-b-4 border-[#DFC6A8] dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
         >
           <ArrowRight className="w-5 h-5" />
         </button>
-        <h1 className="text-lg font-extrabold text-white drop-shadow-[0_2px_0_rgba(148,70,22,0.45)] truncate">
+        <h1 className="text-base sm:text-lg font-extrabold text-white drop-shadow-[0_2px_0_rgba(148,70,22,0.45)] truncate">
           {tab === 'details'
             ? `پروفایل ${activeProfile.name}`
             : 'انتخاب، ویرایش یا ساخت کودک'}
         </h1>
-        <div className="w-11" />
+        {wpUser && onLogout ? (
+          <button
+            type="button"
+            onClick={() => void handleLogoutClick()}
+            disabled={loggingOut}
+            aria-label="خروج از حساب کاربری"
+            className="min-h-[42px] px-3 rounded-2xl bg-[#FEE2E2] hover:bg-rose-200 border-b-4 border-[#FCA5A5] text-[#991B1B] font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 transition-all"
+          >
+            {loggingOut ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LogOut className="w-4 h-4" />
+            )}
+            <span>خروج</span>
+          </button>
+        ) : onOpenLogin ? (
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            aria-label="ورود به حساب کاربری"
+            className="min-h-[42px] px-3 rounded-2xl bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] text-white font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 transition-all"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>ورود</span>
+          </button>
+        ) : (
+          <div className="w-11 shrink-0" />
+        )}
       </header>
 
       <main className="flex-1 w-full max-w-4xl mx-auto p-4 sm:p-5 space-y-5 pb-12">
+        {/* Visible Account Session Bar with Clear Logout Action */}
+        {wpUser && onLogout && (
+          <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#EEDCC5] dark:border-slate-800 border-b-4 border-b-[#DFC6A8] px-4 py-3 flex items-center justify-between gap-3 flex-wrap shadow-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                  {wpUser.displayName}
+                </div>
+                {wpUser.mobile && (
+                  <div dir="ltr" className="text-[11px] font-bold text-slate-500 dark:text-slate-400 text-right">
+                    {wpUser.mobile}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleLogoutClick()}
+              disabled={loggingOut}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#FEE2E2] hover:bg-rose-200 border-b-4 border-[#FCA5A5] text-[#991B1B] font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 transition-all"
+            >
+              {loggingOut ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LogOut className="w-4 h-4" />
+              )}
+              <span>خروج از حساب کاربری</span>
+            </button>
+          </section>
+        )}
+
         {/* Segmented Control */}
         <div
           role="tablist"

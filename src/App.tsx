@@ -1540,6 +1540,8 @@ export default function App() {
           digitMode={data.settings.digitMode}
           lessons={lessons}
           initialTab={profileTab}
+          wpUser={wpUser}
+          wpUrl={wpUrl}
           onSelectProfile={handleSelectProfile}
           onCreateProfile={handleCreateChildProfile}
           onUpdateProfile={handleUpdateChildProfile}
@@ -1553,6 +1555,13 @@ export default function App() {
             audioEngine.play('uiTap');
             setScreen('shop');
           }}
+          onLogout={handleWordPressLogout}
+          onOpenLogin={() =>
+            openAuthWithReturn(
+              'profiles',
+              'برای همگام‌سازی و ذخیره پیشرفت کودکان، وارد حساب کاربری خود شوید.'
+            )
+          }
           onBack={() => setScreen('start')}
         />
       )}
