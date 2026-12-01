@@ -137,9 +137,16 @@ class KN_SMS {
 	}
 
 	/**
+	 * Build DB/HMAC storage key scoped by purpose ('login' vs 'reset') so reset OTPs cannot collide with login OTPs.
+	 */
+	private static function get_otp_storage_key( $mobile, $purpose = 'login' ) {
+		return ( $purpose === 'reset' ) ? ( 'fp:' . $mobile ) : $mobile;
+	}
+
+	/**
 	 * Generate and send an OTP verification code to an Iranian mobile number with strict rate limiting.
 	 */
-	public static function request_otp( $raw_mobile ) {
+	public static function request_otp( $raw_mobile, $purpose = 'login' ) {
 		global $wpdb;
 
 		$mobile = KN_Auth::normalize_mobile( $raw_mobile );
@@ -151,7 +158,10 @@ class KN_SMS {
 			);
 		}
 
-		$lock_key = 'kn_otp_lock_' . md5( $mobile );
+		$purpose     = ( $purpose === 'reset' ) ? 'reset' : 'login';
+		$storage_key = self::get_otp_storage_key( $mobile, $purpose );
+
+		$lock_key = 'kn_otp_lock_' . md5( $storage_key );
 		if ( get_transient( $lock_key ) ) {
 			return new WP_Error(
 				'otp_busy',
@@ -165,11 +175,11 @@ class KN_SMS {
 		$ip_hash = self::get_client_ip_hash();
 		$now_ts  = time();
 
-		// 1) Resend cooldown check per mobile
+		// 1) Resend cooldown check per mobile & purpose
 		$latest = $wpdb->get_row(
 			$wpdb->prepare(
 				"SELECT id, created_at FROM {$t_otp} WHERE mobile = %s ORDER BY id DESC LIMIT 1",
-				$mobile
+				$storage_key
 			),
 			ARRAY_A
 		);
@@ -191,12 +201,12 @@ class KN_SMS {
 			}
 		}
 
-		// 2) Hourly rate limit per mobile
+		// 2) Hourly rate limit per mobile & purpose
 		$hour_ago      = gmdate( 'Y-m-d H:i:s', $now_ts - HOUR_IN_SECONDS );
 		$mobile_hourly = (int) $wpdb->get_var(
 			$wpdb->prepare(
 				"SELECT COUNT(*) FROM {$t_otp} WHERE mobile = %s AND created_at >= %s",
-				$mobile,
+				$storage_key,
 				$hour_ago
 			)
 		);
@@ -240,12 +250,12 @@ class KN_SMS {
 			return $sent;
 		}
 
-		// Invalidate any prior unconsumed OTPs for this mobile
+		// Invalidate any prior unconsumed OTPs for this mobile & purpose
 		$wpdb->update(
 			$t_otp,
 			array( 'consumed' => 1 ),
 			array(
-				'mobile'   => $mobile,
+				'mobile'   => $storage_key,
 				'consumed' => 0,
 			),
 			array( '%d' ),
@@ -258,8 +268,8 @@ class KN_SMS {
 		$wpdb->insert(
 			$t_otp,
 			array(
-				'mobile'       => $mobile,
-				'code_hash'    => self::hash_otp( $code, $mobile ),
+				'mobile'       => $storage_key,
+				'code_hash'    => self::hash_otp( $code, $storage_key ),
 				'attempts'     => 0,
 				'max_attempts' => self::MAX_VERIFY_ATTEMPTS,
 				'consumed'     => 0,
@@ -296,7 +306,7 @@ class KN_SMS {
 	/**
 	 * Verify a user-supplied OTP code against the stored HMAC hash. Single-use with attempt cap.
 	 */
-	public static function verify_otp( $raw_mobile, $raw_code ) {
+	public static function verify_otp( $raw_mobile, $raw_code, $purpose = 'login' ) {
 		global $wpdb;
 
 		$mobile = KN_Auth::normalize_mobile( $raw_mobile );
@@ -314,11 +324,14 @@ class KN_SMS {
 			);
 		}
 
+		$purpose     = ( $purpose === 'reset' ) ? 'reset' : 'login';
+		$storage_key = self::get_otp_storage_key( $mobile, $purpose );
+
 		$t_otp = KN_DB::table_otp_codes();
 		$row   = $wpdb->get_row(
 			$wpdb->prepare(
 				"SELECT * FROM {$t_otp} WHERE mobile = %s AND consumed = 0 ORDER BY id DESC LIMIT 1",
-				$mobile
+				$storage_key
 			),
 			ARRAY_A
 		);
@@ -365,7 +378,7 @@ class KN_SMS {
 			);
 		}
 
-		$provided_hash = self::hash_otp( $code, $mobile );
+		$provided_hash = self::hash_otp( $code, $storage_key );
 		if ( ! hash_equals( (string) $row['code_hash'], $provided_hash ) ) {
 			$next_attempts = $attempts + 1;
 			$exhausted     = $next_attempts >= $max_attempts;

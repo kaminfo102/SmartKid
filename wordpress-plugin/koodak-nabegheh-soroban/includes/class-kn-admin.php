@@ -287,6 +287,124 @@ class KN_Admin {
 		return '';
 	}
 
+	public static function get_developer_platform_options() {
+		return array(
+			'rubika'    => 'روبیکا',
+			'telegram'  => 'تلگرام',
+			'eitaa'     => 'ایتا',
+			'bale'      => 'بله',
+			'whatsapp'  => 'واتساپ',
+			'instagram' => 'اینستاگرام',
+			'website'   => 'وب‌سایت',
+			'email'     => 'ایمیل',
+			'phone'     => 'تلفن / تماس',
+			'other'     => 'سایر / لینک دلخواه',
+		);
+	}
+
+	public static function get_default_developer_links() {
+		return array(
+			array(
+				'platform' => 'rubika',
+				'label'    => 'روبیکا',
+				'handle'   => '@kaminfo',
+				'url'      => 'https://rubika.ir/kaminfo',
+			),
+			array(
+				'platform' => 'telegram',
+				'label'    => 'تلگرام',
+				'handle'   => '@kaminfo1',
+				'url'      => 'https://t.me/kaminfo1',
+			),
+		);
+	}
+
+	public static function sanitize_contact_url( $raw ) {
+		$trimmed = trim( (string) $raw );
+		if ( $trimmed === '' ) {
+			return '';
+		}
+
+		$parsed = wp_parse_url( $trimmed );
+		if ( ! is_array( $parsed ) || empty( $parsed['scheme'] ) ) {
+			return '';
+		}
+
+		$scheme = strtolower( (string) $parsed['scheme'] );
+		if ( in_array( $scheme, array( 'http', 'https' ), true ) ) {
+			if ( empty( $parsed['host'] ) ) {
+				return '';
+			}
+			$safe = esc_url_raw( $trimmed, array( 'http', 'https' ) );
+			return is_string( $safe ) ? $safe : '';
+		}
+
+		if ( $scheme === 'mailto' ) {
+			$after_scheme = substr( $trimmed, 7 );
+			$email_part   = trim( (string) strtok( (string) $after_scheme, '?' ) );
+			if ( $email_part !== '' && is_email( $email_part ) ) {
+				return 'mailto:' . sanitize_email( $email_part );
+			}
+			return '';
+		}
+
+		if ( $scheme === 'tel' ) {
+			$after_scheme = substr( $trimmed, 4 );
+			$clean_tel    = preg_replace( '/[^0-9+]/', '', (string) $after_scheme );
+			$digits_only  = preg_replace( '/\D/', '', (string) $clean_tel );
+			if ( strlen( (string) $digits_only ) >= 3 ) {
+				return 'tel:' . $clean_tel;
+			}
+			return '';
+		}
+
+		return '';
+	}
+
+	public static function sanitize_developer_links_list( $raw_links ) {
+		if ( ! is_array( $raw_links ) ) {
+			return array();
+		}
+
+		$allowed_platforms = self::get_developer_platform_options();
+		$cleaned           = array();
+
+		foreach ( $raw_links as $item ) {
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+
+			$platform = sanitize_key( (string) ( $item['platform'] ?? 'other' ) );
+			if ( ! isset( $allowed_platforms[ $platform ] ) ) {
+				$platform = 'other';
+			}
+
+			$url = self::sanitize_contact_url( $item['url'] ?? '' );
+			if ( $url === '' ) {
+				continue;
+			}
+
+			$label  = sanitize_text_field( (string) ( $item['label'] ?? '' ) );
+			$handle = sanitize_text_field( (string) ( $item['handle'] ?? '' ) );
+			if ( $label === '' ) {
+				$label = $allowed_platforms[ $platform ];
+			}
+
+			$cleaned[] = array(
+				'platform' => $platform,
+				'label'    => function_exists( 'mb_substr' ) ? mb_substr( $label, 0, 50 ) : substr( $label, 0, 50 ),
+				'handle'   => function_exists( 'mb_substr' ) ? mb_substr( $handle, 0, 80 ) : substr( $handle, 0, 80 ),
+				'url'      => $url,
+			);
+
+			if ( count( $cleaned ) >= 20 ) {
+				break;
+			}
+		}
+
+		return $cleaned;
+	}
+
 	public static function render_image_picker_field_public( $name, $value, $input_id, $label = 'انتخاب تصویر', $placeholder = 'آدرس تصویر را وارد یا از کتابخانه رسانه انتخاب کنید...' ) {
 		self::render_image_picker_field( $name, $value, $input_id, $label, $placeholder );
 	}
@@ -618,8 +736,40 @@ class KN_Admin {
 				$param_name = 'Code';
 			}
 
+			$dev_name_raw = sanitize_text_field( wp_unslash( $_POST['developer_name'] ?? '' ) );
+			$dev_name     = function_exists( 'mb_substr' ) ? mb_substr( $dev_name_raw, 0, 80 ) : substr( $dev_name_raw, 0, 80 );
+
+			if ( ! empty( $_POST['developer_links_submitted'] ) ) {
+				$raw_platforms = isset( $_POST['dev_link_platform'] ) && is_array( $_POST['dev_link_platform'] ) ? wp_unslash( $_POST['dev_link_platform'] ) : array();
+				$raw_labels    = isset( $_POST['dev_link_label'] ) && is_array( $_POST['dev_link_label'] ) ? wp_unslash( $_POST['dev_link_label'] ) : array();
+				$raw_handles   = isset( $_POST['dev_link_handle'] ) && is_array( $_POST['dev_link_handle'] ) ? wp_unslash( $_POST['dev_link_handle'] ) : array();
+				$raw_urls      = isset( $_POST['dev_link_url'] ) && is_array( $_POST['dev_link_url'] ) ? wp_unslash( $_POST['dev_link_url'] ) : array();
+
+				$row_count       = max( count( $raw_platforms ), count( $raw_labels ), count( $raw_handles ), count( $raw_urls ) );
+				$collected_links = array();
+				for ( $i = 0; $i < $row_count; $i++ ) {
+					$collected_links[] = array(
+						'platform' => $raw_platforms[ $i ] ?? 'other',
+						'label'    => $raw_labels[ $i ] ?? '',
+						'handle'   => $raw_handles[ $i ] ?? '',
+						'url'      => $raw_urls[ $i ] ?? '',
+					);
+				}
+				$saved_dev_links = self::sanitize_developer_links_list( $collected_links );
+			} else {
+				$saved_dev_links = isset( $existing_settings['developer_links'] ) && is_array( $existing_settings['developer_links'] )
+					? self::sanitize_developer_links_list( $existing_settings['developer_links'] )
+					: self::get_default_developer_links();
+			}
+
 			$settings = array(
 				'app_title'              => sanitize_text_field( wp_unslash( $_POST['app_title'] ?? 'کودک نابغه' ) ),
+				'app_logo_url'           => self::sanitize_image_url_input( wp_unslash( $_POST['app_logo_url'] ?? '' ) ),
+				'favicon_url'            => self::sanitize_image_url_input( wp_unslash( $_POST['favicon_url'] ?? '' ) ),
+				'android_icon_url'       => self::sanitize_image_url_input( wp_unslash( $_POST['android_icon_url'] ?? '' ) ),
+				'ios_icon_url'           => self::sanitize_image_url_input( wp_unslash( $_POST['ios_icon_url'] ?? '' ) ),
+				'developer_name'         => $dev_name,
+				'developer_links'        => $saved_dev_links,
 				'allowed_origins'        => sanitize_text_field( wp_unslash( $_POST['allowed_origins'] ?? '*' ) ),
 				'token_ttl_days'         => max( 1, min( 90, absint( $_POST['token_ttl_days'] ?? 30 ) ) ),
 				'daily_challenge_count'  => max( 1, min( 20, absint( $_POST['daily_challenge_count'] ?? 5 ) ) ),
@@ -636,7 +786,7 @@ class KN_Admin {
 				'smsir_param_name'       => $param_name,
 			);
 			update_option( 'kn_soroban_settings', $settings );
-			self::redirect_with_notice( 'kn-soroban-settings', 'تنظیمات هدلس و پیامک با موفقیت ذخیره شد.' );
+			self::redirect_with_notice( 'kn-soroban-settings', 'تنظیمات هدلس، هویت بصری، اطلاعات طراح و پیامک با موفقیت ذخیره شد.' );
 		}
 
 		// 10. Reseed Defaults if empty
@@ -1035,13 +1185,22 @@ class KN_Admin {
 				'kn-soroban-settings' => array( 'label' => 'تنظیمات هدلس و پیامک', 'icon' => 'dashicons-admin-generic' ),
 			),
 		);
+		$kn_admin_settings = get_option( 'kn_soroban_settings', array() );
+		$kn_admin_logo     = ! empty( $kn_admin_settings['app_logo_url'] ) ? esc_url( $kn_admin_settings['app_logo_url'] ) : '';
+		$kn_admin_title    = ! empty( $kn_admin_settings['app_title'] ) ? (string) $kn_admin_settings['app_title'] : 'کودک نابغه';
 		?>
 		<div class="kn-shell">
 			<aside class="kn-sidebar" aria-label="منوی مدیریت کودک نابغه">
 				<div class="kn-brand-box">
-					<div class="kn-brand-mark">ک</div>
+					<?php if ( $kn_admin_logo !== '' ) : ?>
+						<div class="kn-brand-mark" style="background:#ffffff;border:1px solid #cbd5e1;overflow:hidden;padding:2px;">
+							<img src="<?php echo $kn_admin_logo; ?>" alt="<?php echo esc_attr( $kn_admin_title ); ?>" style="width:100%;height:100%;object-fit:contain;border-radius:8px;" />
+						</div>
+					<?php else : ?>
+						<div class="kn-brand-mark">ک</div>
+					<?php endif; ?>
 					<div>
-						<div class="kn-brand-title">کودک نابغه</div>
+						<div class="kn-brand-title"><?php echo esc_html( $kn_admin_title ); ?></div>
 						<div class="kn-brand-sub">نسخه <?php echo esc_html( KN_Jalali::to_persian_digits( KN_SOROBAN_VERSION ) ); ?> · <?php echo esc_html( KN_Jalali::format_date_only( time(), true ) ); ?></div>
 					</div>
 				</div>
@@ -2220,6 +2379,165 @@ class KN_Admin {
 						<div class="kn-field" style="padding-top:24px;">
 							<label><input type="checkbox" name="allow_registration" value="1" <?php checked( ! empty( $s['allow_registration'] ) ); ?> /> اجازه ثبت‌نام کاربران جدید از اپلیکیشن</label>
 						</div>
+					</div>
+
+					<hr style="border:none;border-top:2px solid #f5eadb;margin:16px 0;" />
+					<h3 style="margin-top:0;font-size:14px;">هویت بصری، لوگوی برنامه، فاوآیکون و آیکن اپلیکیشن موبایل (Android / iOS)</h3>
+					<p style="font-size:12px;color:#5c3a1f;margin-top:0;line-height:1.8;">
+						می‌توانید لوگوی اصلی برنامه، فاوآیکون تب مرورگر و آیکن اختصاصی نصب اپلیکیشن برای گوشی‌های <strong>اندروید (Android / PWA)</strong> و <strong>آیفون/آیپد (iOS Apple Touch Icon)</strong> را از کتابخانه رسانه وردپرس آپلود یا آدرس مستقیم آن را تنظیم کنید. در صورت خالی ماندن هر مورد، آیکن پیش‌فرض اپلیکیشن استفاده می‌شود.
+					</p>
+
+					<div class="kn-grid-2">
+						<div>
+							<?php
+							self::render_image_picker_field(
+								'app_logo_url',
+								$s['app_logo_url'] ?? '',
+								'kn-app-logo-url',
+								'لوگوی اصلی برنامه (نمایش در هدر و معرفی برنامه)',
+								'https://yoursite.com/wp-content/uploads/app-logo.png'
+							);
+							?>
+							<p style="font-size:11px;color:#64748b;margin:-6px 0 12px;">پیشنهاد: تصویر PNG یا WebP با پس‌زمینه شفاف (حداقل ۲۵۶×۲۵۶ پیکسل).</p>
+						</div>
+						<div>
+							<?php
+							self::render_image_picker_field(
+								'favicon_url',
+								$s['favicon_url'] ?? '',
+								'kn-favicon-url',
+								'فاوآیکون مرورگر (Favicon)',
+								'https://yoursite.com/wp-content/uploads/favicon.png'
+							);
+							?>
+							<p style="font-size:11px;color:#64748b;margin:-6px 0 12px;">پیشنهاد: تصویر مربعی ۶۴×۶۴ یا ۵۱۲×۵۱۲ با فرمت PNG / SVG / ICO.</p>
+						</div>
+					</div>
+
+					<div class="kn-grid-2">
+						<div>
+							<?php
+							self::render_image_picker_field(
+								'android_icon_url',
+								$s['android_icon_url'] ?? '',
+								'kn-android-icon-url',
+								'آیکن اپلیکیشن اندروید (Android / PWA Icon)',
+								'https://yoursite.com/wp-content/uploads/android-icon-512.png'
+							);
+							?>
+							<p style="font-size:11px;color:#64748b;margin:-6px 0 12px;">پیشنهاد: تصویر مربعی ۵۱۲×۵۱۲ پیکسل با فرمت PNG برای صفحه اصلی اندروید.</p>
+						</div>
+						<div>
+							<?php
+							self::render_image_picker_field(
+								'ios_icon_url',
+								$s['ios_icon_url'] ?? '',
+								'kn-ios-icon-url',
+								'آیکن اپلیکیشن آیفون و آیپد (iOS Apple Touch Icon)',
+								'https://yoursite.com/wp-content/uploads/apple-touch-icon.png'
+							);
+							?>
+							<p style="font-size:11px;color:#64748b;margin:-6px 0 12px;">پیشنهاد: تصویر مربعی ۱۸۰×۱۸۰ یا ۵۱۲×۵۱۲ با فرمت PNG (ترجیحاً بدون شفافیت برای iOS).</p>
+						</div>
+					</div>
+
+					<hr style="border:none;border-top:2px solid #f5eadb;margin:16px 0;" />
+					<h3 style="margin-top:0;font-size:14px;">اطلاعات طراح و برنامه‌نویس و راه‌های ارتباطی (بخش اطلاعات اپلیکیشن کودک نابغه)</h3>
+					<p style="font-size:12px;color:#5c3a1f;margin-top:0;line-height:1.8;">
+						نام طراح و برنامه‌نویس و لیست دکمه‌های ارتباطی نمایش‌داده‌شده در پنجره «اطلاعات اپلیکیشن» را در این بخش ویرایش کنید. می‌توانید راه ارتباطی جدید اضافه کرده یا موارد فعلی را حذف نمایید. لینک‌های معتبر شامل آدرس وب (<code>https://...</code>)، ایمیل (<code>mailto:...</code>) و تلفن (<code>tel:...</code>) هستند.
+					</p>
+
+					<?php
+					$platform_options = self::get_developer_platform_options();
+					$dev_name_val     = array_key_exists( 'developer_name', $s ) ? (string) $s['developer_name'] : 'کامیل میرزائی';
+					$dev_links_rows   = ( isset( $s['developer_links'] ) && is_array( $s['developer_links'] ) )
+						? self::sanitize_developer_links_list( $s['developer_links'] )
+						: self::get_default_developer_links();
+					?>
+					<input type="hidden" name="developer_links_submitted" value="1" />
+
+					<div class="kn-grid-2" style="margin-bottom:12px;">
+						<div class="kn-field">
+							<label for="kn-developer-name">نام طراح و برنامه‌نویس</label>
+							<input
+								type="text"
+								id="kn-developer-name"
+								name="developer_name"
+								value="<?php echo esc_attr( $dev_name_val ); ?>"
+								placeholder="مثلاً: کامیل میرزائی"
+							/>
+							<p style="font-size:11px;color:#64748b;margin:4px 0 0;">در صورت خالی گذاشتن این فیلد، ردیف نام طراح در اپلیکیشن نمایش داده نمی‌شود.</p>
+						</div>
+					</div>
+
+					<div style="margin-bottom:14px;background:#fffaf3;border:1px solid #eedcc5;border-radius:12px;padding:12px;">
+						<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+							<strong style="font-size:13px;color:#5c3a1f;">فهرست راه‌های ارتباطی و شبکه‌های اجتماعی</strong>
+							<button type="button" class="kn-btn kn-btn-amber" data-kn-add-dev-link-row="1">+ افزودن راه ارتباطی جدید</button>
+						</div>
+
+						<div style="overflow-x:auto;">
+							<table class="kn-table" id="kn-dev-links-table" style="margin:0;">
+								<thead>
+									<tr>
+										<th style="width:150px;">پلتفرم / آیکن</th>
+										<th style="width:160px;">عنوان دکمه</th>
+										<th style="width:170px;">شناسه / زیرمتن</th>
+										<th>لینک ارتباطی (URL / mailto / tel)</th>
+										<th style="width:76px;">حذف</th>
+									</tr>
+								</thead>
+								<tbody id="kn-dev-links-body">
+									<?php foreach ( $dev_links_rows as $dl ) : ?>
+										<tr class="kn-dev-link-row">
+											<td>
+												<select name="dev_link_platform[]" style="width:100%;padding:6px 8px;border:2px solid #eedcc5;border-radius:8px;background:#fff;">
+													<?php foreach ( $platform_options as $pkey => $plabel ) : ?>
+														<option value="<?php echo esc_attr( $pkey ); ?>" <?php selected( $dl['platform'] ?? 'other', $pkey ); ?>><?php echo esc_html( $plabel ); ?></option>
+													<?php endforeach; ?>
+												</select>
+											</td>
+											<td>
+												<input type="text" name="dev_link_label[]" value="<?php echo esc_attr( $dl['label'] ?? '' ); ?>" placeholder="مثلاً: روبیکا" style="width:100%;padding:6px 10px;border:2px solid #eedcc5;border-radius:8px;" />
+											</td>
+											<td>
+												<input type="text" name="dev_link_handle[]" dir="ltr" value="<?php echo esc_attr( $dl['handle'] ?? '' ); ?>" placeholder="@kaminfo" style="width:100%;padding:6px 10px;border:2px solid #eedcc5;border-radius:8px;" />
+											</td>
+											<td>
+												<input type="text" name="dev_link_url[]" dir="ltr" value="<?php echo esc_attr( $dl['url'] ?? '' ); ?>" placeholder="https://rubika.ir/kaminfo" style="width:100%;padding:6px 10px;border:2px solid #eedcc5;border-radius:8px;" />
+											</td>
+											<td>
+												<button type="button" class="kn-btn kn-btn-danger" data-kn-remove-dev-link-row="1" style="padding:5px 10px;font-size:12px;">حذف</button>
+											</td>
+										</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+						</div>
+
+						<template id="kn-dev-link-row-template">
+							<tr class="kn-dev-link-row">
+								<td>
+									<select name="dev_link_platform[]" style="width:100%;padding:6px 8px;border:2px solid #eedcc5;border-radius:8px;background:#fff;">
+										<?php foreach ( $platform_options as $pkey => $plabel ) : ?>
+											<option value="<?php echo esc_attr( $pkey ); ?>"><?php echo esc_html( $plabel ); ?></option>
+										<?php endforeach; ?>
+									</select>
+								</td>
+								<td>
+									<input type="text" name="dev_link_label[]" value="" placeholder="مثلاً: ایتا" style="width:100%;padding:6px 10px;border:2px solid #eedcc5;border-radius:8px;" />
+								</td>
+								<td>
+									<input type="text" name="dev_link_handle[]" dir="ltr" value="" placeholder="@username" style="width:100%;padding:6px 10px;border:2px solid #eedcc5;border-radius:8px;" />
+								</td>
+								<td>
+									<input type="text" name="dev_link_url[]" dir="ltr" value="" placeholder="https://eitaa.com/username" style="width:100%;padding:6px 10px;border:2px solid #eedcc5;border-radius:8px;" />
+								</td>
+								<td>
+									<button type="button" class="kn-btn kn-btn-danger" data-kn-remove-dev-link-row="1" style="padding:5px 10px;font-size:12px;">حذف</button>
+								</td>
+							</tr>
+						</template>
 					</div>
 
 					<hr style="border:none;border-top:2px solid #f5eadb;margin:16px 0;" />

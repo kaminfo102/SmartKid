@@ -203,6 +203,31 @@
       return;
     }
 
+    var addDevLinkBtn = e.target.closest('[data-kn-add-dev-link-row]');
+    if (addDevLinkBtn) {
+      e.preventDefault();
+      var devBody = document.getElementById('kn-dev-links-body');
+      var devTpl = document.getElementById('kn-dev-link-row-template');
+      if (!devBody || !devTpl) return;
+      var devTempTbl = document.createElement('table');
+      devTempTbl.innerHTML = '<tbody>' + devTpl.innerHTML + '</tbody>';
+      var devRow = devTempTbl.querySelector('tr');
+      if (devRow) {
+        devBody.appendChild(devRow);
+      }
+      return;
+    }
+
+    var removeDevLinkBtn = e.target.closest('[data-kn-remove-dev-link-row]');
+    if (removeDevLinkBtn) {
+      e.preventDefault();
+      var devTargetRow = removeDevLinkBtn.closest('tr.kn-dev-link-row');
+      if (devTargetRow) {
+        devTargetRow.remove();
+      }
+      return;
+    }
+
     var appendPromptBtn = e.target.closest('[data-kn-append-prompt]');
     if (appendPromptBtn) {
       e.preventDefault();
@@ -226,6 +251,33 @@
     var imgInput = e.target.closest('input[data-kn-image-input]');
     if (imgInput && imgInput.id) {
       syncImagePreview(imgInput.id, imgInput.value);
+    }
+    var platformSelect = e.target.closest('select[name="dev_link_platform[]"]');
+    if (platformSelect) {
+      var row = platformSelect.closest('tr.kn-dev-link-row');
+      if (row) {
+        var labelInput = row.querySelector('input[name="dev_link_label[]"]');
+        var urlInput = row.querySelector('input[name="dev_link_url[]"]');
+        var selectedOption = platformSelect.options[platformSelect.selectedIndex];
+        if (labelInput && !labelInput.value.trim() && selectedOption && platformSelect.value !== 'other') {
+          labelInput.value = selectedOption.textContent || '';
+        }
+        if (urlInput) {
+          var placeholders = {
+            rubika: 'https://rubika.ir/username',
+            telegram: 'https://t.me/username',
+            eitaa: 'https://eitaa.com/username',
+            bale: 'https://ble.ir/username',
+            whatsapp: 'https://wa.me/989120000000',
+            instagram: 'https://instagram.com/username',
+            website: 'https://example.com',
+            email: 'mailto:info@example.com',
+            phone: 'tel:+989120000000',
+            other: 'https://...'
+          };
+          urlInput.placeholder = placeholders[platformSelect.value] || 'https://...';
+        }
+      }
     }
   });
 

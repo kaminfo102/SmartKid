@@ -290,7 +290,20 @@ export const AdventureMap: React.FC<AdventureMapProps> = ({
                   const isActive = isTermUnlocked && stage.id === nextActiveLessonId;
                   const alignOpposite = idx % 2 === 1;
                   const stageStars = progress?.stars ?? 0;
-                  const stagePct = isCompleted ? 100 : isActive ? 38 : 0;
+                  const totalMotionSteps = stage.motionLesson?.steps.length ?? 0;
+                  const savedStepIndex =
+                    typeof progress?.currentStepIndex === 'number'
+                      ? Math.max(0, Math.min(totalMotionSteps, progress.currentStepIndex))
+                      : 0;
+                  const hasInProgressSteps =
+                    !isCompleted && totalMotionSteps > 0 && savedStepIndex > 0;
+                  const stagePct = isCompleted
+                    ? 100
+                    : hasInProgressSteps
+                    ? Math.round((savedStepIndex / totalMotionSteps) * 100)
+                    : isActive
+                    ? 38
+                    : 0;
 
                   const meadowVariant = (
                     ['sunflower', 'daisy', 'tulip', 'sprout'] as const
@@ -487,7 +500,13 @@ export const AdventureMap: React.FC<AdventureMapProps> = ({
                                 }`}
                               >
                                 <Play className="w-3 h-3 fill-current" />
-                                <span>{isCompleted ? 'مرور' : 'شروع'}</span>
+                                <span>
+                                  {isCompleted
+                                    ? 'مرور'
+                                    : hasInProgressSteps
+                                    ? 'ادامه'
+                                    : 'شروع'}
+                                </span>
                               </span>
                             ) : !isTermUnlocked ? (
                               <span className="px-2.5 py-0.5 rounded-xl bg-amber-100 text-amber-800 text-[11px] font-extrabold shrink-0">

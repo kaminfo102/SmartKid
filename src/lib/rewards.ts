@@ -8,6 +8,24 @@ import { LESSONS } from '../data/lessons';
 
 export const MEDAL_CATALOG: RewardMedalDefinition[] = [
   {
+    id: 'upper-bead-badge',
+    title: 'قهرمان مهرهٔ ۵',
+    description: 'تکمیل درس تعاملی و موشن‌گرافیک آشنایی با مهرهٔ ۵',
+    category: 'learning',
+    categoryLabel: 'آموزشی',
+    icon: 'sparkles' as never,
+    accentColor: '#EA580C',
+  },
+  {
+    id: 'thumb-bead-badge',
+    title: 'استاد انگشت شست',
+    description: 'تکمیل درس تعاملی مهره‌های پایینی با تکنیک صحیح انگشت شست',
+    category: 'learning',
+    categoryLabel: 'آموزشی',
+    icon: 'sparkles' as never,
+    accentColor: '#0D9488',
+  },
+  {
     id: 'first_step',
     title: 'اولین قدم چرتکه‌ای',
     description: 'تکمیل اولین مرحله در نقشه ماجراجویی',
@@ -228,6 +246,12 @@ export function evaluateProfileBadges(
   const streak = profile.dailyBonus?.streak ?? 0;
   const totalDays = profile.dailyBonus?.totalDaysClaimed ?? 0;
 
+  if (profile.lessons['lesson-01-upper-bead']?.completed) {
+    existing.add('upper-bead-badge');
+  }
+  if (profile.lessons['lesson-02-lower-beads']?.completed) {
+    existing.add('thumb-bead-badge');
+  }
   if (completedCount >= 1) existing.add('first_step');
   if (profile.totalStars >= 10) existing.add('star_collector');
   if (profile.totalStars >= 50) existing.add('golden_champion');

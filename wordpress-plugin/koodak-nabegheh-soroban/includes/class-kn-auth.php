@@ -590,6 +590,45 @@ class KN_Auth {
 	}
 
 	/**
+	 * Find an existing WordPress user strictly matching an Iranian mobile number (login, kn_mobile, or billing_phone).
+	 *
+	 * @return WP_User|null
+	 */
+	public static function find_user_by_mobile( $raw_mobile ) {
+		$mobile = self::normalize_mobile( $raw_mobile );
+		if ( ! self::is_valid_iran_mobile( $mobile ) ) {
+			return null;
+		}
+
+		$existing_user = get_user_by( 'login', $mobile );
+		if ( $existing_user instanceof WP_User ) {
+			return $existing_user;
+		}
+
+		$matched = get_users(
+			array(
+				'meta_query' => array(
+					'relation' => 'OR',
+					array(
+						'key'   => 'kn_mobile',
+						'value' => $mobile,
+					),
+					array(
+						'key'   => 'billing_phone',
+						'value' => $mobile,
+					),
+				),
+				'number'     => 1,
+			)
+		);
+		if ( ! empty( $matched ) && $matched[0] instanceof WP_User ) {
+			return $matched[0];
+		}
+
+		return null;
+	}
+
+	/**
 	 * Effortless login or quick registration using a verified mobile number (no address/billing fields required yet).
 	 */
 	public static function login_or_register_by_otp( $raw_mobile, $child_name = '' ) {
@@ -599,28 +638,7 @@ class KN_Auth {
 		}
 
 		// Find existing user by user_login, kn_mobile, or billing_phone
-		$existing_user = get_user_by( 'login', $mobile );
-		if ( ! $existing_user ) {
-			$matched = get_users(
-				array(
-					'meta_query' => array(
-						'relation' => 'OR',
-						array(
-							'key'   => 'kn_mobile',
-							'value' => $mobile,
-						),
-						array(
-							'key'   => 'billing_phone',
-							'value' => $mobile,
-						),
-					),
-					'number'     => 1,
-				)
-			);
-			if ( ! empty( $matched ) && $matched[0] instanceof WP_User ) {
-				$existing_user = $matched[0];
-			}
-		}
+		$existing_user = self::find_user_by_mobile( $mobile );
 
 		if ( $existing_user instanceof WP_User ) {
 			$existing_mobile = get_user_meta( $existing_user->ID, 'kn_mobile', true );
@@ -873,6 +891,132 @@ class KN_Auth {
 
 		clean_user_cache( $user_id );
 		return get_user_by( 'id', $user_id );
+	}
+
+	/**
+	 * Issue a short-lived, single-use token after OTP verification for password reset.
+	 */
+	public static function issue_password_reset_token( WP_User $user, $mobile ) {
+		try {
+			$raw_token = bin2hex( random_bytes( 24 ) );
+		} catch ( Exception $e ) {
+			$raw_token = wp_generate_password( 40, false, false );
+		}
+
+		$token_hash = hash( 'sha256', $raw_token );
+		set_transient(
+			'kn_fp_tok_' . $token_hash,
+			array(
+				'user_id' => (int) $user->ID,
+				'mobile'  => self::normalize_mobile( $mobile ),
+				'issued'  => time(),
+			),
+			10 * MINUTE_IN_SECONDS
+		);
+
+		return $raw_token;
+	}
+
+	/**
+	 * Complete forgot-password reset using a single-use verified resetToken.
+	 */
+	public static function reset_password_by_token( $raw_mobile, $raw_token, $raw_new_password, $raw_confirm_password ) {
+		$mobile       = self::normalize_mobile( $raw_mobile );
+		$clean_token  = preg_replace( '/[^a-zA-Z0-9]/', '', (string) $raw_token );
+		$new_password = self::to_latin_digits( (string) $raw_new_password );
+		$confirm_pass = self::to_latin_digits( (string) $raw_confirm_password );
+
+		if ( ! self::is_valid_iran_mobile( $mobile ) ) {
+			return new WP_Error( 'invalid_mobile', 'شماره موبایل معتبر نیست.', array( 'status' => 400 ) );
+		}
+
+		if ( strlen( $clean_token ) < 24 ) {
+			return new WP_Error( 'invalid_reset_token', 'توکن بازیابی رمز عبور معتبر نیست. لطفاً دوباره کد تایید دریافت کنید.', array( 'status' => 400 ) );
+		}
+
+		$transient_key = 'kn_fp_tok_' . hash( 'sha256', $clean_token );
+		$payload       = get_transient( $transient_key );
+
+		if ( ! is_array( $payload ) || empty( $payload['user_id'] ) || empty( $payload['mobile'] ) ) {
+			return new WP_Error( 'expired_reset_token', 'مهلت تغییر رمز عبور به پایان رسیده یا لینک قبلاً استفاده شده است. لطفاً دوباره کد تایید دریافت کنید.', array( 'status' => 400 ) );
+		}
+
+		if ( ! hash_equals( (string) $payload['mobile'], $mobile ) ) {
+			return new WP_Error( 'mobile_mismatch', 'شماره موبایل با کد تایید مطابقت ندارد.', array( 'status' => 403 ) );
+		}
+
+		if ( strlen( $new_password ) < 6 ) {
+			return new WP_Error( 'weak_password', 'رمز عبور جدید باید حداقل ۶ کاراکتر باشد.', array( 'status' => 400 ) );
+		}
+
+		if ( strlen( $new_password ) > 128 ) {
+			return new WP_Error( 'password_too_long', 'طول رمز عبور بیش از حد مجاز است.', array( 'status' => 400 ) );
+		}
+
+		if ( ! hash_equals( $new_password, $confirm_pass ) ) {
+			return new WP_Error( 'password_mismatch', 'رمز عبور جدید و تایید رمز عبور یکسان نیستند.', array( 'status' => 400 ) );
+		}
+
+		$user = get_user_by( 'id', absint( $payload['user_id'] ) );
+		if ( ! $user ) {
+			delete_transient( $transient_key );
+			return new WP_Error( 'user_not_found', 'حساب کاربری یافت نشد.', array( 'status' => 404 ) );
+		}
+
+		// Consume single-use token right before updating password
+		delete_transient( $transient_key );
+
+		$updated = wp_update_user(
+			array(
+				'ID'        => $user->ID,
+				'user_pass' => $new_password,
+			)
+		);
+		if ( is_wp_error( $updated ) ) {
+			return $updated;
+		}
+
+		delete_user_meta( $user->ID, 'kn_otp_registered' );
+		self::revoke_all_user_tokens( $user->ID );
+		clean_user_cache( $user->ID );
+
+		return $user;
+	}
+
+	/**
+	 * Change authenticated user's login password from App Settings.
+	 */
+	public static function change_user_password( WP_User $user, $raw_new_password, $raw_confirm_password ) {
+		$new_password = self::to_latin_digits( (string) $raw_new_password );
+		$confirm_pass = self::to_latin_digits( (string) $raw_confirm_password );
+
+		if ( strlen( $new_password ) < 6 ) {
+			return new WP_Error( 'weak_password', 'رمز عبور جدید باید حداقل ۶ کاراکتر باشد.', array( 'status' => 400 ) );
+		}
+
+		if ( strlen( $new_password ) > 128 ) {
+			return new WP_Error( 'password_too_long', 'طول رمز عبور بیش از حد مجاز است.', array( 'status' => 400 ) );
+		}
+
+		if ( ! hash_equals( $new_password, $confirm_pass ) ) {
+			return new WP_Error( 'password_mismatch', 'رمز عبور جدید و تکرار آن با هم مطابقت ندارند.', array( 'status' => 400 ) );
+		}
+
+		$updated = wp_update_user(
+			array(
+				'ID'        => $user->ID,
+				'user_pass' => $new_password,
+			)
+		);
+		if ( is_wp_error( $updated ) ) {
+			return $updated;
+		}
+
+		delete_user_meta( $user->ID, 'kn_otp_registered' );
+		self::revoke_all_user_tokens( $user->ID );
+		clean_user_cache( $user->ID );
+
+		return get_user_by( 'id', $user->ID );
 	}
 
 	/**

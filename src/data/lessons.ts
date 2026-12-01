@@ -1,5 +1,10 @@
 import type { LessonDefinition, SkillKey, TermDefinition } from '../types/app';
 import { validateSafeImageSrc } from '../lib/wordpressApi';
+import {
+  createStageFromMotionLesson,
+  LESSON_01_UPPER_BEAD,
+  LESSON_02_LOWER_BEADS,
+} from './motionLessons';
 import termFarmCover from '../assets/images/term_farm_cover_1795443853498.jpg';
 import termForestCover from '../assets/images/term_forest_cover_1795443852741.jpg';
 import termIslandCover from '../assets/images/term_island_cover_1795443852975.jpg';
@@ -33,11 +38,24 @@ export const DEFAULT_TERMS: TermDefinition[] = [
     unlocked: true,
     unlockedSource: 'free',
     stages: [
+      createStageFromMotionLesson(LESSON_01_UPPER_BEAD, {
+        termId: 'term-1-starter',
+        termDbId: 1,
+        stageNumber: 1,
+      }),
+      createStageFromMotionLesson(LESSON_02_LOWER_BEADS, {
+        termId: 'term-1-starter',
+        termDbId: 1,
+        stageNumber: 2,
+        storyCaption:
+          'قانون انگشت شست: با کمک کیا یاد بگیر چطور مهره‌های پایینی را درست حرکت بدهی!',
+        accentColor: '#0D9488',
+      }),
       {
         id: 'stage-1-intro',
         termId: 'term-1-starter',
         termDbId: 1,
-        stageNumber: 1,
+        stageNumber: 3,
         title: 'انبار قرمز چرتکه (اعداد ۰ تا ۹)',
         shortGoal: 'شناخت مهره ۵ و ۱ و ساخت اعداد یک‌رقمی',
         storyCaption: 'اولین ایستگاه در انبار قرمز مزرعه! مهره‌های زمین و آسمان منتظر تو هستند.',
@@ -117,7 +135,7 @@ export const DEFAULT_TERMS: TermDefinition[] = [
         id: 'stage-2-place-value',
         termId: 'term-1-starter',
         termDbId: 1,
-        stageNumber: 2,
+        stageNumber: 3,
         title: 'آسیاب بادی یکان و دهگان',
         shortGoal: 'شناخت یکان، دهگان و صدگان با اعداد ۲ و ۳ رقمی',
         storyCaption: 'کنار آسیاب بادی مزرعه، گونی‌های گندم را دسته‌های ده‌تایی می‌کنیم!',

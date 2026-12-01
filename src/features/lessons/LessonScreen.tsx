@@ -10,10 +10,12 @@ import type {
   AppSettings,
   KiaMood,
   LessonDefinition,
+  LessonProgress,
   SessionResult,
   SorobanGuidedMove,
   SorobanState,
 } from '../../types/app';
+import type { MotionPlayerSnapshot } from '../../types/motionLesson';
 import {
   numberToSorobanState,
   planSorobanSteps,
@@ -21,6 +23,7 @@ import {
 } from '../abacus/sorobanEngine';
 import { AbacusStage } from '../abacus/AbacusStage';
 import { SorobanStepSimulator } from '../abacus/SorobanStepSimulator';
+import { LessonPlayer } from './LessonPlayer';
 import { AudioButton } from '../../components/AudioButton';
 import { FeedbackMessage } from '../../components/FeedbackMessage';
 import { KiaAvatar } from '../../components/KiaAvatar';
@@ -30,12 +33,37 @@ import { formatNumber } from '../../lib/numbers';
 interface LessonScreenProps {
   lesson: LessonDefinition;
   settings: AppSettings;
+  initialProgress?: LessonProgress;
+  onProgressChange?: (snapshot: MotionPlayerSnapshot) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onCompleteLesson: (result: SessionResult, score: number, attempts: number) => void;
+  onCompleteLesson: (
+    result: SessionResult,
+    score: number,
+    attempts: number,
+    rewardBadgeId?: string
+  ) => void;
   onBack: () => void;
 }
 
-export const LessonScreen: React.FC<LessonScreenProps> = ({
+export const LessonScreen: React.FC<LessonScreenProps> = (props) => {
+  if (props.lesson.motionLesson) {
+    return (
+      <LessonPlayer
+        lessonData={props.lesson.motionLesson}
+        settings={props.settings}
+        initialProgress={props.initialProgress}
+        onProgressChange={props.onProgressChange}
+        onUpdateSettings={props.onUpdateSettings}
+        onComplete={props.onCompleteLesson}
+        onExit={props.onBack}
+      />
+    );
+  }
+
+  return <StandardLessonScreen {...props} />;
+};
+
+const StandardLessonScreen: React.FC<LessonScreenProps> = ({
   lesson,
   settings,
   onUpdateSettings,

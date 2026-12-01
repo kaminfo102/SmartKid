@@ -133,6 +133,16 @@ class KN_REST {
 			)
 		);
 
+		register_rest_route(
+			$ns,
+			'/client-info',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'handle_client_info' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
 		// Auth endpoints
 		register_rest_route(
 			$ns,
@@ -176,6 +186,36 @@ class KN_REST {
 
 		register_rest_route(
 			$ns,
+			'/auth/forgot-password/send',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'handle_forgot_password_send' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			$ns,
+			'/auth/forgot-password/verify',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'handle_forgot_password_verify' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			$ns,
+			'/auth/forgot-password/reset',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'handle_forgot_password_reset' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			$ns,
 			'/auth/logout',
 			array(
 				'methods'             => 'POST',
@@ -204,13 +244,23 @@ class KN_REST {
 			)
 		);
 
-		// Account profile update & orders history
+		// Account profile update, password change & orders history
 		register_rest_route(
 			$ns,
 			'/account/profile',
 			array(
 				'methods'             => 'PUT',
 				'callback'            => array( __CLASS__, 'handle_update_account' ),
+				'permission_callback' => array( __CLASS__, 'require_auth' ),
+			)
+		);
+
+		register_rest_route(
+			$ns,
+			'/account/change-password',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'handle_change_password' ),
 				'permission_callback' => array( __CLASS__, 'require_auth' ),
 			)
 		);
@@ -508,6 +558,35 @@ class KN_REST {
 		return $defaults;
 	}
 
+	private static function get_public_branding_config( $settings ) {
+		return array(
+			'appLogoUrl'     => ! empty( $settings['app_logo_url'] ) ? esc_url_raw( (string) $settings['app_logo_url'] ) : '',
+			'faviconUrl'     => ! empty( $settings['favicon_url'] ) ? esc_url_raw( (string) $settings['favicon_url'] ) : '',
+			'androidIconUrl' => ! empty( $settings['android_icon_url'] ) ? esc_url_raw( (string) $settings['android_icon_url'] ) : '',
+			'iosIconUrl'     => ! empty( $settings['ios_icon_url'] ) ? esc_url_raw( (string) $settings['ios_icon_url'] ) : '',
+		);
+	}
+
+	private static function get_public_developer_info( $settings ) {
+		$has_name_key  = is_array( $settings ) && array_key_exists( 'developer_name', $settings );
+		$has_links_key = is_array( $settings ) && array_key_exists( 'developer_links', $settings );
+
+		$dev_name = $has_name_key
+			? sanitize_text_field( (string) $settings['developer_name'] )
+			: 'کامیل میرزائی';
+
+		$raw_links = $has_links_key && is_array( $settings['developer_links'] )
+			? $settings['developer_links']
+			: KN_Admin::get_default_developer_links();
+
+		$clean_links = KN_Admin::sanitize_developer_links_list( $raw_links );
+
+		return array(
+			'name'  => $dev_name,
+			'links' => $clean_links,
+		);
+	}
+
 	public static function handle_health() {
 		$terms     = KN_DB::get_terms_list( true );
 		$stages    = KN_DB::get_curriculum( true );
@@ -520,6 +599,8 @@ class KN_REST {
 				'pluginVersion'       => KN_SOROBAN_VERSION,
 				'siteName'            => get_bloginfo( 'name' ),
 				'appTitle'            => $settings['app_title'] ?? 'کودک نابغه',
+				'branding'            => self::get_public_branding_config( $settings ),
+				'developerInfo'       => self::get_public_developer_info( $settings ),
 				'allowRegistration'   => ! empty( $settings['allow_registration'] ),
 				'dailyChallengeCount' => isset( $settings['daily_challenge_count'] ) ? absint( $settings['daily_challenge_count'] ) : 5,
 				'termsCount'          => count( $terms ),
@@ -529,6 +610,45 @@ class KN_REST {
 				'wooCurrency'         => KN_Woo::get_currency_label(),
 				'smsOtpEnabled'       => KN_SMS::is_enabled(),
 				'ttsEnabled'          => KN_TTS::is_enabled(),
+			)
+		);
+	}
+
+	/**
+	 * Safely extract validated client IPv4/IPv6 address for app info display.
+	 */
+	private static function get_validated_client_ip() {
+		$candidates = array();
+		if ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) {
+			$candidates[] = trim( sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) );
+		}
+		if ( ! empty( $_SERVER['HTTP_X_REAL_IP'] ) ) {
+			$candidates[] = trim( sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_REAL_IP'] ) ) );
+		}
+		if ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+			$parts = explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) );
+			if ( ! empty( $parts[0] ) ) {
+				$candidates[] = trim( (string) $parts[0] );
+			}
+		}
+		if ( ! empty( $_SERVER['REMOTE_ADDR'] ) ) {
+			$candidates[] = trim( sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) );
+		}
+
+		foreach ( $candidates as $ip ) {
+			if ( filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+				return $ip;
+			}
+		}
+		return '';
+	}
+
+	public static function handle_client_info() {
+		return rest_ensure_response(
+			array(
+				'ok'            => true,
+				'ip'            => self::get_validated_client_ip(),
+				'pluginVersion' => KN_SOROBAN_VERSION,
 			)
 		);
 	}
@@ -679,6 +799,102 @@ class KN_REST {
 		);
 	}
 
+	public static function handle_forgot_password_send( WP_REST_Request $request ) {
+		$params = $request->get_json_params();
+		if ( ! is_array( $params ) ) {
+			$params = $request->get_params();
+		}
+
+		$raw_mobile = isset( $params['mobile'] ) ? (string) $params['mobile'] : '';
+		$mobile     = KN_Auth::normalize_mobile( $raw_mobile );
+		if ( ! KN_Auth::is_valid_iran_mobile( $mobile ) ) {
+			return new WP_Error(
+				'invalid_mobile',
+				'شماره موبایل معتبر نیست. لطفاً شماره ۱۱ رقمی با شروع 09 وارد کنید (مثلاً 09123456789).',
+				array( 'status' => 400 )
+			);
+		}
+
+		$user = KN_Auth::find_user_by_mobile( $mobile );
+		if ( ! $user ) {
+			return new WP_Error(
+				'user_not_found',
+				'شماره موبایل واردشده قبلاً ثبت‌نام نکرده است. لطفاً ابتدا ثبت‌نام کنید.',
+				array( 'status' => 404 )
+			);
+		}
+
+		$result = KN_SMS::request_otp( $mobile, 'reset' );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+
+		return rest_ensure_response( $result );
+	}
+
+	public static function handle_forgot_password_verify( WP_REST_Request $request ) {
+		$params = $request->get_json_params();
+		if ( ! is_array( $params ) ) {
+			$params = $request->get_params();
+		}
+
+		$mobile = KN_Auth::normalize_mobile( isset( $params['mobile'] ) ? (string) $params['mobile'] : '' );
+		$code   = isset( $params['code'] ) ? (string) $params['code'] : '';
+
+		$user = KN_Auth::find_user_by_mobile( $mobile );
+		if ( ! $user ) {
+			return new WP_Error(
+				'user_not_found',
+				'شماره موبایل واردشده قبلاً ثبت‌نام نکرده است. لطفاً ابتدا ثبت‌نام کنید.',
+				array( 'status' => 404 )
+			);
+		}
+
+		$verified = KN_SMS::verify_otp( $mobile, $code, 'reset' );
+		if ( is_wp_error( $verified ) ) {
+			return $verified;
+		}
+
+		$reset_token = KN_Auth::issue_password_reset_token( $user, $mobile );
+
+		return rest_ensure_response(
+			array(
+				'ok'               => true,
+				'mobile'           => $mobile,
+				'resetToken'       => $reset_token,
+				'expiresInSeconds' => 600,
+				'message'          => 'کد تایید صحیح است. اکنون رمز عبور جدید و تایید آن را وارد کنید.',
+			)
+		);
+	}
+
+	public static function handle_forgot_password_reset( WP_REST_Request $request ) {
+		$params = $request->get_json_params();
+		if ( ! is_array( $params ) ) {
+			$params = $request->get_params();
+		}
+
+		$mobile           = isset( $params['mobile'] ) ? (string) $params['mobile'] : '';
+		$reset_token      = isset( $params['resetToken'] ) ? (string) $params['resetToken'] : '';
+		$new_password     = isset( $params['newPassword'] ) ? (string) $params['newPassword'] : '';
+		$confirm_password = isset( $params['confirmPassword'] ) ? (string) $params['confirmPassword'] : '';
+
+		$result = KN_Auth::reset_password_by_token( $mobile, $reset_token, $new_password, $confirm_password );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+
+		$platform = KN_Auth::detect_platform_from_request( $request );
+		KN_DB::log_user_event( $result->ID, 'password_reset', $platform, '' );
+
+		return rest_ensure_response(
+			array(
+				'ok'      => true,
+				'message' => 'رمز عبور جدید با موفقیت ثبت شد. اکنون می‌توانید با رمز عبور جدید وارد شوید.',
+			)
+		);
+	}
+
 	public static function handle_session_restore( WP_REST_Request $request ) {
 		$app_header = $request->get_header( 'x-kn-app' );
 		if ( empty( $app_header ) && ! empty( $_SERVER['HTTP_X_KN_APP'] ) ) {
@@ -764,6 +980,38 @@ class KN_REST {
 			array(
 				'user'    => KN_Auth::format_user( $updated ),
 				'message' => 'مشخصات حساب کاربری با موفقیت به‌روزرسانی شد.',
+			)
+		);
+	}
+
+	public static function handle_change_password( WP_REST_Request $request ) {
+		$user   = self::get_authed_user( $request );
+		$params = $request->get_json_params();
+		if ( ! is_array( $params ) ) {
+			$params = $request->get_params();
+		}
+
+		$new_password     = isset( $params['newPassword'] ) ? (string) $params['newPassword'] : '';
+		$confirm_password = isset( $params['confirmPassword'] ) ? (string) $params['confirmPassword'] : '';
+
+		$updated = KN_Auth::change_user_password( $user, $new_password, $confirm_password );
+		if ( is_wp_error( $updated ) ) {
+			return $updated;
+		}
+
+		$platform   = KN_Auth::detect_platform_from_request( $request );
+		$device     = isset( $params['deviceLabel'] ) ? (string) $params['deviceLabel'] : 'Settings Password Change';
+		$token_data = KN_Auth::issue_token( $updated->ID, $device );
+		KN_Auth::set_session_cookie( $token_data['token'], intval( $token_data['expiresAt'] / 1000 ) );
+		KN_DB::log_user_event( $updated->ID, 'password_change', $platform, '' );
+
+		return rest_ensure_response(
+			array(
+				'ok'        => true,
+				'token'     => $token_data['token'],
+				'expiresAt' => $token_data['expiresAt'],
+				'user'      => KN_Auth::format_user( $updated ),
+				'message'   => 'رمز عبور ورود به اپلیکیشن با موفقیت تغییر یافت.',
 			)
 		);
 	}
@@ -878,6 +1126,8 @@ class KN_REST {
 				'bacsAccounts'    => KN_Woo::get_bacs_accounts(),
 				'config'          => array(
 					'appTitle'            => $settings['app_title'] ?? 'کودک نابغه',
+					'branding'            => self::get_public_branding_config( $settings ),
+					'developerInfo'       => self::get_public_developer_info( $settings ),
 					'dailyChallengeCount' => isset( $settings['daily_challenge_count'] ) ? absint( $settings['daily_challenge_count'] ) : 5,
 					'wooActive'           => KN_Woo::is_woo_active(),
 					'wooCurrency'         => KN_Woo::get_currency_label(),

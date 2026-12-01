@@ -1,3 +1,5 @@
+import type { MotionLessonData } from './motionLesson';
+
 export type ScreenId =
   | 'welcome'
   | 'start'
@@ -14,6 +16,7 @@ export type ScreenId =
   | 'result'
   | 'shop'
   | 'tickets'
+  | 'settings'
   | 'parents';
 
 export interface WordPressUser {
@@ -53,6 +56,37 @@ export interface AudioSettingsConfig {
   ttsProvider?: string;
 }
 
+export interface AppBrandingConfig {
+  appLogoUrl?: string;
+  faviconUrl?: string;
+  androidIconUrl?: string;
+  iosIconUrl?: string;
+}
+
+export type DeveloperContactPlatform =
+  | 'rubika'
+  | 'telegram'
+  | 'eitaa'
+  | 'bale'
+  | 'whatsapp'
+  | 'instagram'
+  | 'website'
+  | 'email'
+  | 'phone'
+  | 'other';
+
+export interface DeveloperContactLink {
+  platform: DeveloperContactPlatform;
+  label: string;
+  handle?: string;
+  url: string;
+}
+
+export interface DeveloperInfoConfig {
+  name: string;
+  links: DeveloperContactLink[];
+}
+
 export interface WordPressConfig {
   appTitle: string;
   dailyChallengeCount: number;
@@ -65,6 +99,8 @@ export interface WordPressConfig {
   wooCurrency?: string;
   smsOtpEnabled?: boolean;
   audioSettings?: AudioSettingsConfig;
+  branding?: AppBrandingConfig;
+  developerInfo?: DeveloperInfoConfig;
 }
 
 export interface BacsAccount {
@@ -251,6 +287,12 @@ export interface LessonProgress {
   completed: boolean;
   stars: number; // 0..3
   bestScore: number;
+  currentStepIndex?: number;
+  attempts?: number;
+  mistakes?: number;
+  timeSpentSeconds?: number;
+  completedStepIds?: string[];
+  lastUpdatedAt?: number;
 }
 
 export interface DailyBonusState {
@@ -332,6 +374,7 @@ export interface LessonDefinition {
   accentColor: string;
   audioUrl?: string;
   steps: LessonStep[];
+  motionLesson?: MotionLessonData;
 }
 
 export interface TermDefinition {

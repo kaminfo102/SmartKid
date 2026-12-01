@@ -1,11 +1,13 @@
 import type {
   ActiveMarketingResponse,
+  AppBrandingConfig,
   AppSettings,
   AudioSettingsConfig,
   AvatarId,
   BacsAccount,
   ChildProfile,
   ClientPlatform,
+  DeveloperInfoConfig,
   LeaderboardResponse,
   LeaderboardSortKey,
   LessonDefinition,
@@ -20,6 +22,7 @@ import type {
   WordPressConfig,
   WordPressUser,
 } from '../types/app';
+import { sanitizeAppBranding, sanitizeDeveloperInfo } from './appBranding';
 import { isCapacitorNative } from './nativeBridge';
 
 const WP_SITE_URL_STORAGE_KEY = 'koodak_nabegheh_wp_admin_url';
@@ -379,6 +382,8 @@ export interface WordPressHealthResponse {
   pluginVersion: string;
   siteName: string;
   appTitle: string;
+  branding?: AppBrandingConfig;
+  developerInfo?: DeveloperInfoConfig;
   allowRegistration: boolean;
   dailyChallengeCount: number;
   termsCount?: number;
@@ -393,7 +398,12 @@ export interface WordPressHealthResponse {
 export async function checkWordPressHealth(
   siteUrl: string
 ): Promise<WordPressHealthResponse> {
-  return wpRequest<WordPressHealthResponse>(siteUrl, '/health', { method: 'GET' });
+  const data = await wpRequest<WordPressHealthResponse>(siteUrl, '/health', { method: 'GET' });
+  return {
+    ...data,
+    branding: sanitizeAppBranding(data?.branding),
+    developerInfo: sanitizeDeveloperInfo(data?.developerInfo),
+  };
 }
 
 export interface WordPressCurriculumResponse {
@@ -405,6 +415,8 @@ export interface WordPressCurriculumResponse {
   bacsAccounts?: BacsAccount[];
   config?: {
     appTitle?: string;
+    branding?: AppBrandingConfig;
+    developerInfo?: DeveloperInfoConfig;
     dailyChallengeCount?: number;
     wooActive?: boolean;
     wooCurrency?: string;
@@ -432,6 +444,8 @@ export async function fetchWordPressCurriculum(siteUrl: string): Promise<{
     bacsAccounts: Array.isArray(data.bacsAccounts) ? data.bacsAccounts : [],
     config: {
       appTitle: data.config?.appTitle,
+      branding: sanitizeAppBranding(data.config?.branding),
+      developerInfo: sanitizeDeveloperInfo(data.config?.developerInfo),
       dailyChallengeCount: data.config?.dailyChallengeCount,
       wooActive: data.wooActive ?? data.config?.wooActive,
       wooCurrency: data.wooCurrency ?? data.config?.wooCurrency,
@@ -626,6 +640,37 @@ export async function updateAccountProfile(
     },
     true
   );
+}
+
+export async function changePasswordWp(
+  siteUrl: string,
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; token?: string; expiresAt?: number; user?: WordPressUser; message: string }> {
+  const res = await wpRequest<{
+    ok: boolean;
+    token?: string;
+    expiresAt?: number;
+    user?: WordPressUser;
+    message: string;
+  }>(
+    siteUrl,
+    '/account/change-password',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        newPassword: normalizePersianDigits(newPassword),
+        confirmPassword: normalizePersianDigits(confirmPassword),
+        platform: getClientPlatform(),
+        deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 60) : 'Settings',
+      }),
+    },
+    true
+  );
+  if (res.token) {
+    setMemoryBearerToken(res.token);
+  }
+  return res;
 }
 
 export async function fetchStoreCatalog(
@@ -875,6 +920,60 @@ export async function verifyOtpWordPress(
   );
   setMemoryBearerToken(data.token);
   return data;
+}
+
+export async function sendForgotPasswordOtpWp(
+  siteUrl: string,
+  mobile: string
+): Promise<SendOtpResponse> {
+  const normalized = normalizeIranMobile(mobile);
+  return wpRequest<SendOtpResponse>(siteUrl, '/auth/forgot-password/send', {
+    method: 'POST',
+    body: JSON.stringify({ mobile: normalized }),
+  });
+}
+
+export interface VerifyForgotPasswordOtpResponse {
+  ok: boolean;
+  mobile: string;
+  resetToken: string;
+  expiresInSeconds: number;
+  message: string;
+}
+
+export async function verifyForgotPasswordOtpWp(
+  siteUrl: string,
+  mobile: string,
+  code: string
+): Promise<VerifyForgotPasswordOtpResponse> {
+  const normalizedMobile = normalizeIranMobile(mobile);
+  const cleanCode = normalizePersianDigits(code).replace(/\D/g, '');
+  return wpRequest<VerifyForgotPasswordOtpResponse>(siteUrl, '/auth/forgot-password/verify', {
+    method: 'POST',
+    body: JSON.stringify({
+      mobile: normalizedMobile,
+      code: cleanCode,
+    }),
+  });
+}
+
+export async function resetPasswordWp(
+  siteUrl: string,
+  mobile: string,
+  resetToken: string,
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; message: string }> {
+  return wpRequest<{ ok: boolean; message: string }>(siteUrl, '/auth/forgot-password/reset', {
+    method: 'POST',
+    body: JSON.stringify({
+      mobile: normalizeIranMobile(mobile),
+      resetToken,
+      newPassword: normalizePersianDigits(newPassword),
+      confirmPassword: normalizePersianDigits(confirmPassword),
+      platform: getClientPlatform(),
+    }),
+  });
 }
 
 export async function registerWordPress(
@@ -1170,6 +1269,41 @@ export async function synthesizeWordPressTts(
     },
     false
   );
+}
+
+export async function fetchClientIp(siteUrl?: string): Promise<string> {
+  const base = siteUrl ? normalizeWordPressUrl(siteUrl) : '';
+  if (base) {
+    try {
+      const data = await wpRequest<{ ok?: boolean; ip?: string }>(
+        base,
+        '/client-info',
+        { method: 'GET' },
+        false
+      );
+      if (data?.ip && typeof data.ip === 'string' && data.ip.trim()) {
+        return data.ip.trim();
+      }
+    } catch {
+      // fallback to local server endpoint below
+    }
+  }
+
+  if (typeof window !== 'undefined' && !isCapacitorNative()) {
+    try {
+      const res = await fetch('/api/client-info', { method: 'GET' });
+      if (res.ok) {
+        const data = (await res.json().catch(() => null)) as { ip?: string } | null;
+        if (data?.ip && typeof data.ip === 'string' && data.ip.trim()) {
+          return data.ip.trim();
+        }
+      }
+    } catch {
+      // offline or static host without backend
+    }
+  }
+
+  return '';
 }
 
 

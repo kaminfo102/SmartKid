@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -84,6 +85,30 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Safe client IP lookup endpoint (used for App Info modal when standalone)
+  app.get('/api/client-info', (req: Request, res: Response) => {
+    const pickHeader = (name: string): string => {
+      const val = req.headers[name];
+      return typeof val === 'string' ? val.trim() : '';
+    };
+    const forwarded = pickHeader('x-forwarded-for').split(',')[0]?.trim() || '';
+    const candidates = [
+      pickHeader('cf-connecting-ip'),
+      pickHeader('x-real-ip'),
+      forwarded,
+      req.socket?.remoteAddress || '',
+    ];
+    let resolvedIp = '';
+    for (const raw of candidates) {
+      const clean = raw.replace(/^::ffff:/, '').trim();
+      if (/^[0-9a-fA-F:.]{3,45}$/.test(clean)) {
+        resolvedIp = clean;
+        break;
+      }
+    }
+    res.json({ ok: true, ip: resolvedIp || '127.0.0.1' });
+  });
+
   // Persian Female Child-Friendly TTS endpoint powered by Gemini
   app.post('/api/tts', async (req: Request, res: Response) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
@@ -164,12 +189,15 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         allowedHosts: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
       },
       appType: 'spa',
     });
@@ -182,7 +210,7 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, HOST, () => {
+  httpServer.listen(PORT, HOST, () => {
     if (HOST === '0.0.0.0' || HOST === '::') {
       console.log(`  ➜  Local:   http://localhost:${PORT}`);
       const networkIps = getNetworkIPv4Addresses();
@@ -195,7 +223,7 @@ async function startServer() {
     }
   });
 
-  server.on('error', (err: NodeJS.ErrnoException) => {
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(
         `Port ${PORT} is already in use. Stop the existing process or set a custom PORT.`

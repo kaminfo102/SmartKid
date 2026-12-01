@@ -17,6 +17,7 @@ import { formatNumber } from '../lib/numbers';
 import { KiaAvatar } from './KiaAvatar';
 import { AbacusAdventureIllustration } from './KidIllustrations';
 import { audioEngine } from '../lib/audioEngine';
+import { sanitizeHttpsBrandingUrl } from '../lib/appBranding';
 import welcomeHeroImg from '../assets/images/welcome_kid_hero_1795604964773.jpg';
 
 interface WelcomeScreenProps {
@@ -26,6 +27,8 @@ interface WelcomeScreenProps {
   digitMode: DigitDisplayMode;
   nightMode: boolean;
   reducedMotion: boolean;
+  appTitle?: string;
+  appLogoUrl?: string;
   onEnterLogin: () => void;
   onContinueAsGuest: () => void;
   onToggleNightMode: () => void;
@@ -65,16 +68,22 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   digitMode,
   nightMode,
   reducedMotion,
+  appTitle,
+  appLogoUrl,
   onEnterLogin,
   onContinueAsGuest,
   onToggleNightMode,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   const [activeSlide, setActiveSlide] = useState(0);
   const [kiaGreeting, setKiaGreeting] = useState(
     `سلام ${activeChildName}! آماده سفر جادویی چرتکه هستی؟`
   );
 
+  const safeLogoUrl = sanitizeHttpsBrandingUrl(appLogoUrl);
+  const resolvedAppTitle = appTitle?.trim() || 'کودک نابغه';
+  const showCustomLogo = Boolean(safeLogoUrl) && failedLogoUrl !== safeLogoUrl;
   const slide = WELCOME_SLIDES[activeSlide] ?? WELCOME_SLIDES[0];
 
   const handleKiaSpeak = () => {
@@ -98,10 +107,22 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       {/* Top Onboarding Header (Inspired by "Skip" + clean branding) */}
       <header className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <AbacusAdventureIllustration className="w-10 h-10 shrink-0" />
+          {showCustomLogo ? (
+            <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-900 border border-[#EEDCC5] dark:border-slate-700 p-1 shadow-xs flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src={safeLogoUrl}
+                alt={resolvedAppTitle}
+                referrerPolicy="no-referrer"
+                onError={() => setFailedLogoUrl(safeLogoUrl)}
+                className="w-full h-full object-contain"
+              />
+            </div>
+          ) : (
+            <AbacusAdventureIllustration className="w-10 h-10 shrink-0" />
+          )}
           <div className="min-w-0">
             <span className="text-lg sm:text-xl font-black text-[#261B47] dark:text-amber-300 whitespace-nowrap block leading-none">
-              کودک نابغه
+              {resolvedAppTitle}
             </span>
             <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
               آکادمی چرتکه و ریاضی ذهنی

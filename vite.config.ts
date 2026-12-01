@@ -104,6 +104,20 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /^\/media\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'lesson-media-cache',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
           ],
         },
         devOptions: {

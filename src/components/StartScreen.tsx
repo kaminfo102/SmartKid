@@ -5,24 +5,36 @@ import {
   Car,
   CheckCircle2,
   Compass,
+  ExternalLink,
   Flame,
   Gamepad2,
+  Globe,
   Home,
+  Info,
+  Loader2,
   LogIn,
+  Mail,
   Map,
   Moon,
+  Phone,
   Play,
   PlayCircle,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
   Star,
   Sun,
   Trophy,
-  Users,
+  UserCheck,
+  Wifi,
+  X,
 } from 'lucide-react';
 import type {
   ChildProfile,
+  DeveloperContactLink,
+  DeveloperContactPlatform,
+  DeveloperInfoConfig,
   DigitDisplayMode,
   LessonDefinition,
   PromotionalBanner,
@@ -39,6 +51,13 @@ import { AudioButton } from './AudioButton';
 import { DailyBonusCard } from './DailyBonusCard';
 import { BannerSlot } from './BannerSlot';
 import { audioEngine } from '../lib/audioEngine';
+import { fetchClientIp } from '../lib/wordpressApi';
+import { sanitizeHttpsBrandingUrl, sanitizeSafeContactUrl } from '../lib/appBranding';
+import {
+  APP_DEVELOPER_NAME,
+  APP_VERSION,
+  DEFAULT_DEVELOPER_LINKS,
+} from '../lib/appMeta';
 import {
   formatRacingClock,
   getNormalizedRacingState,
@@ -58,6 +77,9 @@ interface StartScreenProps {
   isGuest?: boolean;
   banners?: PromotionalBanner[];
   wpUrl?: string;
+  appTitle?: string;
+  appLogoUrl?: string;
+  developerInfo?: DeveloperInfoConfig;
   onNavigateScreen?: (screen: ScreenId) => void;
   onContinueMap: () => void;
   onOpenPractice: () => void;
@@ -74,7 +96,181 @@ interface StartScreenProps {
   onOpenWelcome?: () => void;
   onClaimDailyBonus: () => { awardedPoints: number; newBadgeTitles: string[] };
   onToggleNightMode: () => void;
+  onOpenSettings?: () => void;
   onOpenParentsHub: () => void;
+}
+
+const CONTACT_PLATFORM_STYLES: Record<
+  DeveloperContactPlatform,
+  {
+    cardClass: string;
+    badgeClass: string;
+    handleClass: string;
+  }
+> = {
+  rubika: {
+    cardClass:
+      'border-[#E3D5FA] dark:border-violet-800/70 border-b-[#C9B2F3] dark:border-b-violet-900 hover:border-[#8B5CF6]',
+    badgeClass: 'bg-gradient-to-br from-[#23C16B] via-[#4F46E5] to-[#EC4899] text-white',
+    handleClass: 'text-[#6D28D9] dark:text-violet-300',
+  },
+  telegram: {
+    cardClass:
+      'border-[#C8E9FB] dark:border-sky-800/70 border-b-[#9FD6F6] dark:border-b-sky-900 hover:border-[#2AABEE]',
+    badgeClass: 'bg-gradient-to-br from-[#37AEE2] to-[#1E96C8] text-white',
+    handleClass: 'text-[#0284C7] dark:text-sky-300',
+  },
+  eitaa: {
+    cardClass:
+      'border-[#FCD9BD] dark:border-orange-800/70 border-b-[#FDBA74] dark:border-b-orange-900 hover:border-[#F97316]',
+    badgeClass: 'bg-gradient-to-br from-[#FB923C] to-[#EA580C] text-white',
+    handleClass: 'text-[#C2410C] dark:text-orange-300',
+  },
+  bale: {
+    cardClass:
+      'border-[#BCEAD5] dark:border-emerald-800/70 border-b-[#86EFAC] dark:border-b-emerald-900 hover:border-[#10B981]',
+    badgeClass: 'bg-gradient-to-br from-[#34D399] to-[#059669] text-white',
+    handleClass: 'text-[#047857] dark:text-emerald-300',
+  },
+  whatsapp: {
+    cardClass:
+      'border-[#BBF7D0] dark:border-green-800/70 border-b-[#86EFAC] dark:border-b-green-900 hover:border-[#22C55E]',
+    badgeClass: 'bg-gradient-to-br from-[#4ADE80] to-[#16A34A] text-white',
+    handleClass: 'text-[#15803D] dark:text-green-300',
+  },
+  instagram: {
+    cardClass:
+      'border-[#FBCFE8] dark:border-pink-800/70 border-b-[#F9A8D4] dark:border-b-pink-900 hover:border-[#EC4899]',
+    badgeClass: 'bg-gradient-to-br from-[#F59E0B] via-[#EC4899] to-[#8B5CF6] text-white',
+    handleClass: 'text-[#BE185D] dark:text-pink-300',
+  },
+  website: {
+    cardClass:
+      'border-[#C7D2FE] dark:border-indigo-800/70 border-b-[#A5B4FC] dark:border-b-indigo-900 hover:border-[#6366F1]',
+    badgeClass: 'bg-gradient-to-br from-[#6366F1] to-[#4338CA] text-white',
+    handleClass: 'text-[#4338CA] dark:text-indigo-300',
+  },
+  email: {
+    cardClass:
+      'border-[#BFDBFE] dark:border-blue-800/70 border-b-[#93C5FD] dark:border-b-blue-900 hover:border-[#3B82F6]',
+    badgeClass: 'bg-gradient-to-br from-[#60A5FA] to-[#2563EB] text-white',
+    handleClass: 'text-[#1D4ED8] dark:text-blue-300',
+  },
+  phone: {
+    cardClass:
+      'border-[#A7F3D0] dark:border-teal-800/70 border-b-[#6EE7B7] dark:border-b-teal-900 hover:border-[#14B8A6]',
+    badgeClass: 'bg-gradient-to-br from-[#2DD4BF] to-[#0D9488] text-white',
+    handleClass: 'text-[#0F766E] dark:text-teal-300',
+  },
+  other: {
+    cardClass:
+      'border-[#EEDCC5] dark:border-slate-700 border-b-[#DFC6A8] dark:border-b-slate-800 hover:border-amber-500',
+    badgeClass: 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white',
+    handleClass: 'text-amber-700 dark:text-amber-300',
+  },
+};
+
+function renderContactPlatformIcon(platform: DeveloperContactPlatform) {
+  switch (platform) {
+    case 'rubika':
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+          <path
+            d="M6.5 4.8C9.8 3.2 14.2 3.2 17.5 4.8C19.2 5.6 20.2 7.3 20.2 9.2V13.8C20.2 15.8 19.1 17.6 17.3 18.5L13.4 20.4C12.5 20.8 11.5 20.8 10.6 20.4L6.7 18.5C4.9 17.6 3.8 15.8 3.8 13.8V9.2C3.8 7.3 4.8 5.6 6.5 4.8Z"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.2 15.2V8.8H12.7C14.1 8.8 15 9.6 15 10.8C15 11.8 14.3 12.5 13.2 12.7L15.1 15.2M9.2 12.7H12.6"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'telegram':
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor">
+          <path d="M20.665 3.717L2.935 10.554c-1.21.485-1.203 1.16-.22 1.46l4.55 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l.002.001-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.432z" />
+        </svg>
+      );
+    case 'eitaa':
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+          <path
+            d="M12 3.5C7.2 3.5 3.5 7 3.5 11.5C3.5 13.9 4.6 16 6.4 17.5L5.5 20.5L9 19.1C9.9 19.4 10.9 19.5 12 19.5C16.8 19.5 20.5 16 20.5 11.5C20.5 7 16.8 3.5 12 3.5Z"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.3 11.7H14.7M9.3 9H14.2M9.3 14.4H13.5"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'bale':
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+          <path
+            d="M5 12C5 7.8 8.1 4.5 12 4.5C15.9 4.5 19 7.8 19 12C19 16.2 15.9 19.5 12 19.5H5.5L7.1 16.6C5.8 15.4 5 13.8 5 12Z"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.5 12L11.3 13.8L15 9.8"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'whatsapp':
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+          <path
+            d="M12 3.8C7.5 3.8 3.8 7.3 3.8 11.7C3.8 13.4 4.3 14.9 5.2 16.2L4.2 20.2L8.4 19.1C9.5 19.6 10.7 19.9 12 19.9C16.5 19.9 20.2 16.3 20.2 11.8C20.2 7.3 16.5 3.8 12 3.8Z"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.4 9.2C9.7 8.8 10.1 8.8 10.4 9.3L11.1 10.4C11.3 10.7 11.2 11.1 10.9 11.4L10.5 11.8C11.1 12.8 11.9 13.5 12.9 14.1L13.3 13.7C13.6 13.4 14 13.3 14.3 13.5L15.4 14.2C15.9 14.5 15.9 14.9 15.5 15.2C14.8 15.8 13.6 15.9 12.2 15.2C10.5 14.3 9.3 13.1 8.6 11.5C8 10.3 8.4 9.8 9.4 9.2Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+    case 'instagram':
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+          <rect
+            x="4"
+            y="4"
+            width="16"
+            height="16"
+            rx="4.5"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          />
+          <circle cx="12" cy="12" r="3.5" stroke="currentColor" strokeWidth="1.9" />
+          <circle cx="16.8" cy="7.3" r="1" fill="currentColor" />
+        </svg>
+      );
+    case 'website':
+      return <Globe className="w-5 h-5" />;
+    case 'email':
+      return <Mail className="w-5 h-5" />;
+    case 'phone':
+      return <Phone className="w-5 h-5" />;
+    default:
+      return <ExternalLink className="w-5 h-5" />;
+  }
 }
 
 export const StartScreen: React.FC<StartScreenProps> = ({
@@ -89,6 +285,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   isGuest = false,
   banners = [],
   wpUrl = '',
+  appTitle,
+  appLogoUrl,
+  developerInfo,
   onNavigateScreen,
   onContinueMap,
   onOpenPractice,
@@ -104,11 +303,37 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onOpenWelcome,
   onClaimDailyBonus,
   onToggleNightMode,
+  onOpenSettings,
   onOpenParentsHub,
 }) => {
   const [kiaBubble, setKiaBubble] = useState<string>(
     `سلام ${activeProfile.name}! من کیا هستم، بزن بریم چرتکه بازی!`
   );
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [clientIp, setClientIp] = useState<string | null>(null);
+  const [ipLoading, setIpLoading] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+
+  const safeLogoUrl = sanitizeHttpsBrandingUrl(appLogoUrl);
+  const resolvedAppTitle = appTitle?.trim() || 'کودک نابغه';
+  const showCustomLogo = Boolean(safeLogoUrl) && failedLogoUrl !== safeLogoUrl;
+
+  const resolvedDeveloperName =
+    developerInfo !== undefined ? developerInfo.name.trim() : APP_DEVELOPER_NAME;
+
+  const resolvedDeveloperLinks: DeveloperContactLink[] = useMemo(() => {
+    const rawList = developerInfo !== undefined ? developerInfo.links : DEFAULT_DEVELOPER_LINKS;
+    return rawList
+      .map((item) => {
+        const safeUrl = sanitizeSafeContactUrl(item.url);
+        if (!safeUrl) return null;
+        return {
+          ...item,
+          url: safeUrl,
+        };
+      })
+      .filter((item): item is DeveloperContactLink => item !== null);
+  }, [developerInfo]);
 
   const completedLessons = useMemo(
     () => lessons.filter((l) => activeProfile.lessons[l.id]?.completed).length,
@@ -148,6 +373,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     const msg = cheers[Math.floor(Math.random() * cheers.length)];
     setKiaBubble(msg);
     audioEngine.speakPersian(msg);
+  };
+
+  const handleOpenAppInfo = () => {
+    audioEngine.play('uiTap');
+    setInfoOpen(true);
+    setIpLoading(true);
+    void fetchClientIp(wpUrl)
+      .then((ip) => {
+        setClientIp(ip || null);
+      })
+      .finally(() => {
+        setIpLoading(false);
+      });
   };
 
   const activities = [
@@ -265,31 +503,28 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         </svg>
 
         {/* Top Bar */}
-        <header className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-3.5 flex items-center justify-between gap-2">
+        <header className="relative z-10 w-full max-w-5xl mx-auto px-3 sm:px-6 pt-3.5 flex items-center justify-between gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onOpenProfiles}
             aria-label={`انتخاب پروفایل کودک، پروفایل فعلی ${activeProfile.name}`}
-            className="min-h-[46px] inline-flex items-center gap-2 rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 px-3 py-1.5 shadow-sm hover:bg-white transition-all active:translate-y-0.5 shrink-0"
+            title="پروفایل کودک"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[46px] sm:min-w-[46px] inline-flex items-center justify-center rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 p-1.5 shadow-sm hover:bg-white transition-all active:translate-y-0.5 shrink-0"
           >
             <AvatarGraphic
               avatar={activeProfile.avatar}
               imageUrl={activeProfile.avatarUrl}
               alt={activeProfile.name}
-              className="w-8 h-8 rounded-full shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full shrink-0"
             />
-            <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate max-w-[84px] sm:max-w-[130px]">
-              {activeProfile.name}
-            </span>
-            <Users className="w-4 h-4 text-slate-400 shrink-0" />
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenLeaderboard}
               aria-label="جدول قهرمانان و ستاره‌ها"
-              className="min-h-[46px] inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#FFDC5E] dark:bg-amber-900/70 border-b-4 border-[#DFAD19] dark:border-amber-700 text-[#5C3A00] dark:text-amber-100 text-sm font-extrabold tabular-nums shadow-sm hover:brightness-105 active:translate-y-0.5 transition-all whitespace-nowrap shrink-0"
+              className="min-h-[44px] sm:min-h-[46px] inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 rounded-2xl bg-[#FFDC5E] dark:bg-amber-900/70 border-b-4 border-[#DFAD19] dark:border-amber-700 text-[#5C3A00] dark:text-amber-100 text-xs sm:text-sm font-extrabold tabular-nums shadow-sm hover:brightness-105 active:translate-y-0.5 transition-all whitespace-nowrap shrink-0"
             >
               <Star className="w-4 h-4 fill-[#F59E0B] text-[#B45309]" />
               <span>{formatNumber(activeProfile.totalStars, digitMode)}</span>
@@ -301,20 +536,32 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               onClick={onToggleNightMode}
               aria-label={nightMode ? 'تغییر به حالت روشن' : 'تغییر به حالت تاریک'}
               title={nightMode ? 'حالت روشن' : 'حالت تاریک'}
-              className="min-h-[46px] min-w-[46px] inline-flex items-center justify-center rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 text-slate-800 dark:text-amber-300 shadow-sm hover:bg-white transition-all active:translate-y-0.5 shrink-0"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[46px] sm:min-w-[46px] inline-flex items-center justify-center rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 text-slate-800 dark:text-amber-300 shadow-sm hover:bg-white transition-all active:translate-y-0.5 shrink-0"
             >
               {nightMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
             </button>
+
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="تنظیمات اپلیکیشن"
+                title="تنظیمات اپلیکیشن"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[46px] sm:min-w-[46px] inline-flex items-center justify-center rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 text-[#5472EB] dark:text-sky-300 shadow-sm hover:bg-white transition-all active:translate-y-0.5 shrink-0"
+              >
+                <Settings className="w-5 h-5" />
+              </button>
+            )}
 
             {!wpUser && onOpenLogin && (
               <button
                 type="button"
                 onClick={onOpenLogin}
                 aria-label="ورود یا ثبت‌نام حساب کاربری"
-                className="min-h-[46px] inline-flex items-center gap-1.5 rounded-2xl bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] px-3 py-2 text-xs font-extrabold text-white shadow-sm transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
+                className="min-h-[44px] sm:min-h-[46px] inline-flex items-center gap-1.5 rounded-2xl bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] px-2.5 sm:px-3 py-2 text-xs font-extrabold text-white shadow-sm transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-4 h-4 shrink-0" />
-                <span>{isGuest ? 'مهمان · ورود' : 'ورود'}</span>
+                <span>{isGuest ? 'ورود' : 'ورود'}</span>
               </button>
             )}
 
@@ -322,8 +569,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               type="button"
               onClick={onOpenParentsHub}
               aria-label="ورود به بخش والدین و تنظیمات"
-              title="مرکز والدین و تنظیمات"
-              className="min-h-[46px] min-w-[46px] inline-flex items-center gap-1.5 rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 px-3 py-2 text-xs font-extrabold text-slate-800 dark:text-slate-100 shadow-sm hover:bg-white transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
+              title="مرکز والدین"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[46px] sm:min-w-[46px] inline-flex items-center justify-center gap-1.5 rounded-2xl bg-white/95 dark:bg-slate-900 border-b-4 border-[#E5D3BE] dark:border-slate-800 px-2.5 sm:px-3 py-2 text-xs font-extrabold text-slate-800 dark:text-slate-100 shadow-sm hover:bg-white transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
             >
               <ShieldCheck
                 className={`w-4 h-4 shrink-0 ${
@@ -351,9 +598,22 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             reducedMotion={reducedMotion}
           />
 
-          <h1 className="mt-0.5 text-3xl sm:text-4xl font-black text-white drop-shadow-[0_2px_0_rgba(148,70,22,0.55)] tracking-tight">
-            کودک نابغه
-          </h1>
+          <div className="mt-0.5 flex items-center justify-center gap-2.5">
+            {showCustomLogo && (
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/95 dark:bg-slate-900 border-2 border-white dark:border-slate-700 p-1 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+                <img
+                  src={safeLogoUrl}
+                  alt={resolvedAppTitle}
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedLogoUrl(safeLogoUrl)}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            )}
+            <h1 className="text-3xl sm:text-4xl font-black text-white drop-shadow-[0_2px_0_rgba(148,70,22,0.55)] tracking-tight">
+              {resolvedAppTitle}
+            </h1>
+          </div>
 
           <div className="mt-2.5 flex items-center gap-2.5 flex-wrap justify-center">
             <AudioButton
@@ -737,7 +997,168 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             onNavigateScreen={onNavigateScreen}
           />
         )}
+
+        {/* Bottom App Info Icon Trigger */}
+        <div className="pt-2 flex justify-center">
+          <button
+            type="button"
+            onClick={handleOpenAppInfo}
+            aria-label="اطلاعات اپلیکیشن، آی‌پی و طراح"
+            title="درباره اپلیکیشن"
+            className="w-12 h-12 rounded-2xl bg-white/95 hover:bg-white dark:bg-slate-900 dark:hover:bg-slate-800 border-2 border-[#EEDCC5] dark:border-slate-800 border-b-4 border-b-[#DFC6A8] dark:border-b-slate-700 text-[#783F1D] dark:text-amber-300 flex items-center justify-center shadow-sm transition-all active:translate-y-0.5"
+          >
+            <Info className="w-5 h-5" />
+          </button>
+        </div>
       </main>
+
+      {/* App & Client Info Modal */}
+      {infoOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="app-info-modal-title"
+          onClick={() => setInfoOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#EEDCC5] dark:border-slate-800 border-b-4 border-b-[#DFC6A8] shadow-[0_24px_50px_-14px_rgba(25,20,15,0.45)] p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                {showCustomLogo ? (
+                  <div className="w-11 h-11 rounded-2xl bg-white dark:bg-slate-800 border-2 border-[#EEDCC5] dark:border-slate-700 p-1 shadow-xs flex items-center justify-center shrink-0 overflow-hidden">
+                    <img
+                      src={safeLogoUrl}
+                      alt={resolvedAppTitle}
+                      referrerPolicy="no-referrer"
+                      onError={() => setFailedLogoUrl(safeLogoUrl)}
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <KidIconTile color="sky" size="md">
+                    <Info className="w-5 h-5" />
+                  </KidIconTile>
+                )}
+                <div>
+                  <h2
+                    id="app-info-modal-title"
+                    className="text-base font-black text-slate-900 dark:text-white"
+                  >
+                    اطلاعات اپلیکیشن {resolvedAppTitle}
+                  </h2>
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    مشخصات نسخه و اتصال کاربر
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                aria-label="بستن"
+                className="w-9 h-9 rounded-xl bg-[#FFF6EB] dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="rounded-2xl bg-[#FFF9F2] dark:bg-slate-800/80 border border-[#EEDCC5] dark:border-slate-700 p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 font-extrabold text-slate-600 dark:text-slate-300">
+                  <Wifi className="w-4 h-4 text-[#5472EB] shrink-0" />
+                  <span>آی‌پی کاربر</span>
+                </div>
+                <span dir="ltr" className="font-mono font-extrabold text-slate-900 dark:text-white">
+                  {ipLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#5472EB]" />
+                  ) : (
+                    clientIp || 'در دسترس نیست'
+                  )}
+                </span>
+              </div>
+
+              <div className="rounded-2xl bg-[#FFF9F2] dark:bg-slate-800/80 border border-[#EEDCC5] dark:border-slate-700 p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 font-extrabold text-slate-600 dark:text-slate-300">
+                  <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>نسخه اپلیکیشن</span>
+                </div>
+                <span dir="ltr" className="font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
+                  v{APP_VERSION} ({formatNumber(APP_VERSION, digitMode)})
+                </span>
+              </div>
+
+              {(resolvedDeveloperName !== '' || resolvedDeveloperLinks.length > 0) && (
+                <div className="rounded-2xl bg-[#EEF8EC] dark:bg-emerald-950/30 border border-[#BCE5B4] dark:border-emerald-800/60 p-3 space-y-3">
+                  {resolvedDeveloperName !== '' && (
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 font-extrabold text-[#1E6B19] dark:text-emerald-300">
+                        <UserCheck className="w-4 h-4 shrink-0" />
+                        <span>طراح و برنامه‌نویس</span>
+                      </div>
+                      <span className="font-black text-slate-900 dark:text-white">
+                        {resolvedDeveloperName}
+                      </span>
+                    </div>
+                  )}
+
+                  {resolvedDeveloperLinks.length > 0 && (
+                    <div
+                      className={`grid gap-2.5 ${
+                        resolvedDeveloperLinks.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                      } ${resolvedDeveloperName !== '' ? 'pt-1' : ''}`}
+                    >
+                      {resolvedDeveloperLinks.map((link, idx) => {
+                        const style =
+                          CONTACT_PLATFORM_STYLES[link.platform] ?? CONTACT_PLATFORM_STYLES.other;
+                        const isExternalWeb = /^https?:/i.test(link.url);
+                        return (
+                          <a
+                            key={`${link.platform}-${link.url}-${idx}`}
+                            href={link.url}
+                            target={isExternalWeb ? '_blank' : undefined}
+                            rel={isExternalWeb ? 'noopener noreferrer' : undefined}
+                            aria-label={`${link.label}${link.handle ? ` - ${link.handle}` : ''}`}
+                            className={`group rounded-2xl bg-white dark:bg-slate-900 border-2 border-b-4 p-2.5 flex items-center gap-2.5 transition-all active:translate-y-0.5 shadow-xs ${style.cardClass}`}
+                          >
+                            <span
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${style.badgeClass}`}
+                            >
+                              {renderContactPlatformIcon(link.platform)}
+                            </span>
+                            <div className="min-w-0 text-right">
+                              <div className="font-black text-[11px] text-slate-900 dark:text-white leading-tight truncate">
+                                {link.label}
+                              </div>
+                              {link.handle && (
+                                <div
+                                  dir="ltr"
+                                  className={`font-mono text-[11px] font-extrabold truncate ${style.handleClass}`}
+                                >
+                                  {link.handle}
+                                </div>
+                              )}
+                            </div>
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setInfoOpen(false)}
+              className="w-full min-h-[46px] rounded-2xl bg-[#5472EB] hover:bg-[#425FD6] border-b-4 border-[#354EB8] text-white font-extrabold text-sm transition-all"
+            >
+              بستن
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Quick-Access 3D Abacus Button */}
       <motion.button

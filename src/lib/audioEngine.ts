@@ -90,7 +90,7 @@ function isSafeAudioUrl(url?: string): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/audio/')) return trimmed;
+  if (trimmed.startsWith('/audio/') || trimmed.startsWith('/media/')) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {

@@ -13,7 +13,9 @@ import type {
   WordPressConfig,
   WordPressUser,
 } from './types/app';
+import type { MotionPlayerSnapshot } from './types/motionLesson';
 import { DEFAULT_TERMS, LESSONS } from './data/lessons';
+import { attachMotionLessonsToTerms } from './data/motionLessons';
 import {
   clearAppData,
   createChildProfile,
@@ -51,6 +53,11 @@ import {
 } from './lib/wordpressApi';
 import { audioEngine } from './lib/audioEngine';
 import {
+  applyAppBrandingToDocument,
+  loadCachedAppBranding,
+  saveCachedAppBranding,
+} from './lib/appBranding';
+import {
   hideNativeSplash,
   registerNativeBackHandler,
   syncNativeStatusBar,
@@ -73,6 +80,7 @@ import { SorobanStepSimulator } from './features/abacus/SorobanStepSimulator';
 import { FreeAbacusScreen } from './features/abacus/FreeAbacusScreen';
 import { ResultScreen } from './features/progress/ResultScreen';
 import { ParentGate } from './components/ParentGate';
+import { AppSettingsScreen } from './features/progress/AppSettingsScreen';
 import { SettingsPanel, type ParentsHubTab } from './features/progress/SettingsPanel';
 import {
   PENDING_SHOP_CART_KEY,
@@ -85,6 +93,49 @@ import { ScheduledDialogHost } from './components/ScheduledDialogHost';
 
 const ONBOARDING_SEEN_KEY = 'kn_onboarding_seen_v1';
 const GUEST_MODE_KEY = 'kn_guest_mode_v1';
+const LESSON_RESUME_KEY = 'kn_active_lesson_resume_v1';
+
+interface ActiveLessonResumePayload {
+  screen: 'lesson';
+  termId: string;
+  lessonId: string;
+}
+
+function readLessonResume(): ActiveLessonResumePayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LESSON_RESUME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveLessonResumePayload>;
+    if (
+      parsed.screen === 'lesson' &&
+      typeof parsed.lessonId === 'string' &&
+      parsed.lessonId.trim()
+    ) {
+      return {
+        screen: 'lesson',
+        termId: typeof parsed.termId === 'string' ? parsed.termId : DEFAULT_TERMS[0].id,
+        lessonId: parsed.lessonId,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLessonResume(payload: ActiveLessonResumePayload | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!payload) {
+      window.localStorage.removeItem(LESSON_RESUME_KEY);
+    } else {
+      window.localStorage.setItem(LESSON_RESUME_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function readStorageFlag(key: string): boolean {
   if (typeof window === 'undefined') return false;
@@ -155,6 +206,11 @@ export default function App() {
     initialPaymentReturnRef.current = consumeInitialPaymentReturn();
   }
 
+  const initialResumeRef = useRef<ActiveLessonResumePayload | null | undefined>(undefined);
+  if (initialResumeRef.current === undefined) {
+    initialResumeRef.current = initialPaymentReturnRef.current ? null : readLessonResume();
+  }
+
   const [data, setData] = useState<StoredAppData>(() => loadAppData());
   const [screen, setScreen] = useState<ScreenId>(() => {
     const ret = initialPaymentReturnRef.current;
@@ -163,26 +219,43 @@ export default function App() {
       if (ret.from === 'orders') return 'auth';
       return 'map';
     }
+    if (initialResumeRef.current) {
+      return 'lesson';
+    }
     return readStorageFlag(ONBOARDING_SEEN_KEY) ? 'start' : 'welcome';
   });
   const [guestMode, setGuestMode] = useState<boolean>(() => readStorageFlag(GUEST_MODE_KEY));
   const [authReturnScreen, setAuthReturnScreen] = useState<ScreenId | null>(null);
   const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
   const [terms, setTerms] = useState<TermDefinition[]>(DEFAULT_TERMS);
-  const [activeTermId, setActiveTermId] = useState<string>(DEFAULT_TERMS[0].id);
+  const [activeTermId, setActiveTermId] = useState<string>(
+    () => initialResumeRef.current?.termId || DEFAULT_TERMS[0].id
+  );
   const [wpQuestions, setWpQuestions] = useState<PracticeQuestion[]>([]);
   const [bacsAccounts, setBacsAccounts] = useState<BacsAccount[]>([]);
   const [wpUrl, setWpUrl] = useState<string>(() => getSavedWordPressUrl());
   const [wpUser, setWpUser] = useState<WordPressUser | null>(null);
   const [wpConnected, setWpConnected] = useState(false);
   const [wpRefreshing, setWpRefreshing] = useState(false);
-  const [wpConfig, setWpConfig] = useState<WordPressConfig>({
-    appTitle: 'کودک نابغه',
-    dailyChallengeCount: 5,
-    allowRegistration: true,
+  const [wpConfig, setWpConfig] = useState<WordPressConfig>(() => {
+    const cached = loadCachedAppBranding();
+    return {
+      appTitle: cached.appTitle,
+      dailyChallengeCount: 5,
+      allowRegistration: true,
+      branding: cached.branding,
+      developerInfo: cached.developerInfo,
+    };
   });
 
-  const [activeLesson, setActiveLesson] = useState<LessonDefinition>(LESSONS[0]);
+  const [activeLesson, setActiveLesson] = useState<LessonDefinition>(() => {
+    const resumedId = initialResumeRef.current?.lessonId;
+    if (resumedId) {
+      const matched = LESSONS.find((l) => l.id === resumedId);
+      if (matched) return matched;
+    }
+    return LESSONS[0];
+  });
   const [practiceSkill, setPracticeSkill] = useState<SkillKey>('recognition');
   const [lastResult, setLastResult] = useState<SessionResult | null>(null);
   const [parentUnlocked, setParentUnlocked] = useState(false);
@@ -217,6 +290,10 @@ export default function App() {
   useEffect(() => {
     wpUserRef.current = wpUser;
   }, [wpUser]);
+
+  useEffect(() => {
+    applyAppBrandingToDocument(wpConfig.appTitle, wpConfig.branding);
+  }, [wpConfig.appTitle, wpConfig.branding]);
 
   useEffect(() => {
     return () => {
@@ -306,22 +383,23 @@ export default function App() {
         setMarketing(activeMarketing);
 
         if (curriculum.terms.length > 0) {
-          setTerms(curriculum.terms);
+          const enrichedTerms = attachMotionLessonsToTerms(curriculum.terms);
+          setTerms(enrichedTerms);
           const focusDbId = returnFocusTermDbIdRef.current;
           if (focusDbId > 0) {
-            const matchedFocus = curriculum.terms.find((t) => t.dbId === focusDbId);
+            const matchedFocus = enrichedTerms.find((t) => t.dbId === focusDbId);
             if (matchedFocus) {
               setActiveTermId(matchedFocus.id);
               returnFocusTermDbIdRef.current = 0;
             }
           } else {
             setActiveTermId((prev) =>
-              curriculum.terms.some((t) => t.id === prev)
+              enrichedTerms.some((t) => t.id === prev)
                 ? prev
-                : curriculum.terms[0].id
+                : enrichedTerms[0].id
             );
           }
-          const allStages = curriculum.terms.flatMap((t) => t.stages);
+          const allStages = enrichedTerms.flatMap((t) => t.stages);
           if (allStages.length > 0) {
             setActiveLesson((prev) => {
               const match = allStages.find((s) => s.id === prev.id);
@@ -330,8 +408,10 @@ export default function App() {
           }
         } else if (curriculum.stages.length > 0) {
           setTerms((prev) =>
-            prev.map((t, i) =>
-              i === 0 ? { ...t, stages: curriculum.stages } : t
+            attachMotionLessonsToTerms(
+              prev.map((t, i) =>
+                i === 0 ? { ...t, stages: curriculum.stages } : t
+              )
             )
           );
           setActiveLesson((prev) => {
@@ -347,16 +427,24 @@ export default function App() {
           wpUrl: targetUrl,
           wpTtsEnabled: Boolean(curriculum.config.audioSettings?.ttsEnabled),
         });
-        setWpConfig((prev) => ({
-          ...prev,
-          appTitle: curriculum.config.appTitle || prev.appTitle,
-          dailyChallengeCount:
-            curriculum.config.dailyChallengeCount || prev.dailyChallengeCount,
-          wooActive: curriculum.config.wooActive ?? prev.wooActive,
-          wooCurrency: curriculum.config.wooCurrency ?? prev.wooCurrency,
-          smsOtpEnabled: curriculum.config.smsOtpEnabled ?? prev.smsOtpEnabled,
-          audioSettings: curriculum.config.audioSettings ?? prev.audioSettings,
-        }));
+        setWpConfig((prev) => {
+          const nextTitle = curriculum.config.appTitle || prev.appTitle;
+          const nextBranding = curriculum.config.branding ?? prev.branding;
+          const nextDeveloperInfo = curriculum.config.developerInfo ?? prev.developerInfo;
+          saveCachedAppBranding(nextTitle, nextBranding, nextDeveloperInfo);
+          return {
+            ...prev,
+            appTitle: nextTitle,
+            branding: nextBranding,
+            developerInfo: nextDeveloperInfo,
+            dailyChallengeCount:
+              curriculum.config.dailyChallengeCount || prev.dailyChallengeCount,
+            wooActive: curriculum.config.wooActive ?? prev.wooActive,
+            wooCurrency: curriculum.config.wooCurrency ?? prev.wooCurrency,
+            smsOtpEnabled: curriculum.config.smsOtpEnabled ?? prev.smsOtpEnabled,
+            audioSettings: curriculum.config.audioSettings ?? prev.audioSettings,
+          };
+        });
         setWpConnected(true);
         return true;
       } catch {
@@ -672,28 +760,63 @@ export default function App() {
     }, false);
   };
 
+  const handleMotionLessonProgress = useCallback(
+    (snapshot: MotionPlayerSnapshot) => {
+      updateActiveProfile((p) => {
+        const existing = p.lessons[snapshot.lessonId];
+        return {
+          ...p,
+          lessons: {
+            ...p.lessons,
+            [snapshot.lessonId]: {
+              completed: existing?.completed ?? false,
+              stars: existing?.stars ?? 0,
+              bestScore: existing?.bestScore ?? 0,
+              currentStepIndex: snapshot.currentStepIndex,
+              attempts: snapshot.attempts,
+              mistakes: snapshot.mistakes,
+              timeSpentSeconds: snapshot.timeSpentSeconds,
+              completedStepIds: snapshot.completedStepIds,
+              lastUpdatedAt: Date.now(),
+            },
+          },
+        };
+      }, false);
+    },
+    [updateActiveProfile]
+  );
+
   const handleCompleteLesson = (
     result: SessionResult,
     score: number,
-    attempts: number
+    attempts: number,
+    rewardBadgeId?: string
   ) => {
+    writeLessonResume(null);
     if (result.lessonId) {
       updateActiveProfile((p) => {
         const existing = p.lessons[result.lessonId!];
         const prevStars = existing?.stars ?? 0;
         const gainedStars = Math.max(0, result.stars - prevStars);
         const prevSkill = p.skills[result.skill] ?? { correct: 0, attempts: 0 };
+        const extraBadges = rewardBadgeId
+          ? Array.from(new Set([...(p.badges ?? []), rewardBadgeId]))
+          : p.badges;
         const draft: ChildProfile = {
           ...p,
           totalStars: p.totalStars + (existing ? gainedStars : result.stars),
           totalCorrect: p.totalCorrect + score,
           totalAttempts: p.totalAttempts + attempts,
+          badges: extraBadges,
           lessons: {
             ...p.lessons,
             [result.lessonId!]: {
+              ...(existing ?? {}),
               completed: true,
               stars: Math.max(prevStars, result.stars),
               bestScore: Math.max(existing?.bestScore ?? 0, score),
+              currentStepIndex: 0,
+              lastUpdatedAt: Date.now(),
             },
           },
           skills: {
@@ -777,6 +900,7 @@ export default function App() {
     audioEngine.play('uiTap');
     const prev = dataRef.current;
     if (!prev.profiles.some((p) => p.id === id)) return;
+    writeLessonResume(null);
     const nextData: StoredAppData = { ...prev, activeProfileId: id };
     dataRef.current = nextData;
     setData(nextData);
@@ -1258,6 +1382,8 @@ export default function App() {
           digitMode={data.settings.digitMode}
           nightMode={data.settings.nightMode}
           reducedMotion={data.settings.reducedMotion}
+          appTitle={wpConfig.appTitle}
+          appLogoUrl={wpConfig.branding?.appLogoUrl}
           onEnterLogin={handleEnterLoginFromWelcome}
           onContinueAsGuest={handleContinueAsGuest}
           onToggleNightMode={() => {
@@ -1281,6 +1407,9 @@ export default function App() {
           isGuest={!wpUser && guestMode}
           banners={marketing.banners}
           wpUrl={wpUrl}
+          appTitle={wpConfig.appTitle}
+          appLogoUrl={wpConfig.branding?.appLogoUrl}
+          developerInfo={wpConfig.developerInfo}
           onNavigateScreen={navigateFromMarketing}
           onContinueMap={() => {
             audioEngine.play('uiTap');
@@ -1343,6 +1472,10 @@ export default function App() {
           onToggleNightMode={() => {
             audioEngine.play('uiTap');
             updateSettings({ nightMode: !data.settings.nightMode });
+          }}
+          onOpenSettings={() => {
+            audioEngine.play('uiTap');
+            setScreen('settings');
           }}
           onOpenParentsHub={() => openParentsHub('children')}
         />
@@ -1456,6 +1589,11 @@ export default function App() {
           onSelectLesson={(lesson) => {
             audioEngine.play('uiTap');
             setActiveLesson(lesson);
+            writeLessonResume({
+              screen: 'lesson',
+              termId: activeTermId,
+              lessonId: lesson.id,
+            });
             setScreen('lesson');
           }}
           onOpenPractice={() => {
@@ -1482,9 +1620,14 @@ export default function App() {
         <LessonScreen
           lesson={activeLesson}
           settings={data.settings}
+          initialProgress={activeProfile.lessons[activeLesson.id]}
+          onProgressChange={handleMotionLessonProgress}
           onUpdateSettings={updateSettings}
           onCompleteLesson={handleCompleteLesson}
-          onBack={() => setScreen('map')}
+          onBack={() => {
+            writeLessonResume(null);
+            setScreen('map');
+          }}
         />
       )}
 
@@ -1605,6 +1748,39 @@ export default function App() {
         />
       )}
 
+      {screen === 'settings' && (
+        <AppSettingsScreen
+          activeProfile={activeProfile}
+          settings={data.settings}
+          wpUrl={wpUrl}
+          wpUser={wpUser}
+          onUpdateUser={(u) => {
+            wpUserRef.current = u;
+            setWpUser(u);
+          }}
+          onUpdateSettings={updateSettings}
+          onUpdateRacingLimit={handleUpdateRacingLimit}
+          onOpenTickets={() => {
+            audioEngine.play('uiTap');
+            setScreen('tickets');
+          }}
+          onOpenLogin={() =>
+            openAuthWithReturn(
+              'settings',
+              'برای تغییر رمز عبور ورود، ابتدا وارد حساب کاربری خود شوید.'
+            )
+          }
+          onOpenParentsHub={() => openParentsHub('children')}
+          onClearAllData={() => {
+            writeLessonResume(null);
+            const fresh = clearAppData();
+            dataRef.current = fresh;
+            setData(fresh);
+          }}
+          onBack={() => setScreen('start')}
+        />
+      )}
+
       {screen === 'parents' &&
         (!parentUnlocked ? (
           <ParentGate
@@ -1649,6 +1825,7 @@ export default function App() {
             onUpdateRacingLimit={handleUpdateRacingLimit}
             ordersRefreshTrigger={ordersRefreshTrigger}
             onClearAllData={() => {
+              writeLessonResume(null);
               const fresh = clearAppData();
               dataRef.current = fresh;
               setData(fresh);
@@ -1660,15 +1837,17 @@ export default function App() {
           />
         ))}
 
-      <ScheduledDialogHost
-        dialogs={marketing.dialogs}
-        screen={screen}
-        wpUrl={wpUrl}
-        digitMode={data.settings.digitMode}
-        reducedMotion={data.settings.reducedMotion}
-        onNavigateScreen={navigateFromMarketing}
-        onOpenTermCheckout={openTermFromDialog}
-      />
+      {screen !== 'lesson' && (
+        <ScheduledDialogHost
+          dialogs={marketing.dialogs}
+          screen={screen}
+          wpUrl={wpUrl}
+          digitMode={data.settings.digitMode}
+          reducedMotion={data.settings.reducedMotion}
+          onNavigateScreen={navigateFromMarketing}
+          onOpenTermCheckout={openTermFromDialog}
+        />
+      )}
 
       <OfflineIndicator />
     </div>

@@ -12,6 +12,7 @@ import {
   EyeOff,
   Globe,
   Headphones,
+  HelpCircle,
   KeyRound,
   Loader2,
   Lock,
@@ -54,10 +55,13 @@ import {
   logoutWordPress,
   normalizeIranMobile,
   normalizePersianDigits,
+  resetPasswordWp,
   saveWordPressUrl,
+  sendForgotPasswordOtpWp,
   sendOtpWordPress,
   updateAccountProfile,
   uploadOrderReceipt,
+  verifyForgotPasswordOtpWp,
   verifyOtpWordPress,
   WordPressApiError,
   type WordPressAuthResponse,
@@ -119,6 +123,19 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showLoginHelp, setShowLoginHelp] = useState(false);
+
+  // Forgot-password flow state (inside username/password login tab)
+  const [forgotStep, setForgotStep] = useState<'none' | 'mobile' | 'code' | 'new_password'>('none');
+  const [fpMobile, setFpMobile] = useState('');
+  const [fpCode, setFpCode] = useState('');
+  const [fpResetToken, setFpResetToken] = useState('');
+  const [fpResendCountdown, setFpResendCountdown] = useState(0);
+  const [fpNewPassword, setFpNewPassword] = useState('');
+  const [fpConfirmPassword, setFpConfirmPassword] = useState('');
+  const [fpShowNewPass, setFpShowNewPass] = useState(false);
+  const [fpShowConfirmPass, setFpShowConfirmPass] = useState(false);
+  const [fpUserMissing, setFpUserMissing] = useState(false);
 
   // Logged-in account tabs
   const [accountTab, setAccountTab] = useState<'orders' | 'profile' | 'admin'>('orders');
@@ -212,6 +229,14 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [resendCountdown]);
+
+  useEffect(() => {
+    if (fpResendCountdown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setFpResendCountdown((sec) => Math.max(0, sec - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [fpResendCountdown]);
 
   const handleTestAndSaveUrl = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,6 +385,150 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'کد تایید معتبر نیست یا منقضی شده است.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetForgotPasswordFlow = useCallback(() => {
+    setForgotStep('none');
+    setFpCode('');
+    setFpResetToken('');
+    setFpResendCountdown(0);
+    setFpNewPassword('');
+    setFpConfirmPassword('');
+    setFpShowNewPass(false);
+    setFpShowConfirmPass(false);
+    setFpUserMissing(false);
+  }, []);
+
+  const openForgotPasswordFlow = () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setFpUserMissing(false);
+    setFpCode('');
+    setFpResetToken('');
+    setFpNewPassword('');
+    setFpConfirmPassword('');
+    const candidate = normalizeIranMobile(identifier);
+    if (isValidIranMobile(candidate)) {
+      setFpMobile(candidate);
+    }
+    setForgotStep('mobile');
+  };
+
+  const handleForgotSendOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setFpUserMissing(false);
+
+    const normalized = normalizeIranMobile(fpMobile);
+    if (!isValidIranMobile(normalized)) {
+      setErrorMsg('شماره موبایل معتبر نیست. لطفاً شماره ۱۱ رقمی با شروع ۰۹ وارد کنید (مثلاً 09123456789).');
+      return;
+    }
+
+    const activeUrl = wpUrl;
+    if (!activeUrl) {
+      setErrorMsg('سرویس بازیابی رمز عبور هنوز توسط مدیر سیستم پیکربندی نشده است.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await sendForgotPasswordOtpWp(activeUrl, normalized);
+      setFpMobile(res.mobile || normalized);
+      setFpCode('');
+      setFpResendCountdown(res.resendAfterSeconds || 60);
+      setForgotStep('code');
+      setStatusMsg(res.message);
+    } catch (err) {
+      if (err instanceof WordPressApiError) {
+        if (err.status === 404 || err.code === 'user_not_found') {
+          setFpUserMissing(true);
+        } else if (err.retryAfter && err.retryAfter > 0) {
+          setFpResendCountdown(err.retryAfter);
+          setFpMobile(normalized);
+          setForgotStep('code');
+        }
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'ارسال کد بازیابی رمز عبور ناموفق بود.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const normalized = normalizeIranMobile(fpMobile);
+    if (!isValidIranMobile(normalized)) {
+      setErrorMsg('شماره موبایل معتبر نیست.');
+      return;
+    }
+
+    const cleanCode = normalizePersianDigits(fpCode).replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setErrorMsg('لطفاً کد تایید ۶ رقمی پیامک‌شده را کامل وارد کنید.');
+      return;
+    }
+
+    const activeUrl = wpUrl;
+    if (!activeUrl) {
+      setErrorMsg('سرویس بازیابی رمز عبور هنوز توسط مدیر سیستم پیکربندی نشده است.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await verifyForgotPasswordOtpWp(activeUrl, normalized, cleanCode);
+      setFpResetToken(res.resetToken);
+      setFpNewPassword('');
+      setFpConfirmPassword('');
+      setForgotStep('new_password');
+      setStatusMsg(res.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'کد تایید معتبر نیست یا منقضی شده است.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const cleanNew = normalizePersianDigits(fpNewPassword);
+    const cleanConfirm = normalizePersianDigits(fpConfirmPassword);
+    if (cleanNew.trim().length < 6) {
+      setErrorMsg('رمز عبور جدید باید حداقل ۶ کاراکتر باشد.');
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      setErrorMsg('رمز عبور جدید و تایید رمز عبور یکسان نیستند.');
+      return;
+    }
+
+    const activeUrl = wpUrl;
+    if (!activeUrl) {
+      setErrorMsg('سرویس بازیابی رمز عبور هنوز توسط مدیر سیستم پیکربندی نشده است.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const normalized = normalizeIranMobile(fpMobile);
+      const res = await resetPasswordWp(activeUrl, normalized, fpResetToken, cleanNew, cleanConfirm);
+      resetForgotPasswordFlow();
+      setIdentifier(normalized);
+      setPassword('');
+      setStatusMsg(res.message || 'رمز عبور جدید با موفقیت ثبت شد. اکنون وارد شوید.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تغییر رمز عبور ناموفق بود.');
     } finally {
       setLoading(false);
     }
@@ -1031,7 +1200,7 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
                     </KidIconTile>
                     <div>
                       <h2 className="font-extrabold text-sm sm:text-base text-[#35207A] dark:text-white">
-                        بسته افزونه مدیریت سرور (نسخه ۲.۹.۰)
+                        بسته افزونه مدیریت سرور (نسخه ۲.۱۰.۶)
                       </h2>
                       <p className="text-xs text-[#59449E] dark:text-slate-300">
                         تم مدیریتی بهینه و راست‌چین با تقویم و دیت‌پیکر شمسی، گزارشات و تحلیل بازدید وب/اپ موبایل، بنرها و دیالوگ‌های زمان‌بندی‌شده، مدیریت کامل سفارش‌ها، محصولات، کاربران، sms.ir و تیکتینگ
@@ -1051,385 +1220,651 @@ export const WordPressAuthScreen: React.FC<WordPressAuthScreenProps> = ({
             )}
           </>
         ) : (
-          <div className={embedded ? 'space-y-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'}>
-            {/* Left Showcase & Guest vs Member Comparison (Standalone Desktop/Tablet) */}
-            {!embedded && (
-              <section className="lg:col-span-5 rounded-3xl bg-gradient-to-b from-[#FFF9EE] to-white dark:from-slate-900 dark:to-slate-900 border-2 border-[#EEDCC5] dark:border-slate-800 border-b-4 border-b-[#DFC6A8] dark:border-b-slate-700 p-5 sm:p-6 space-y-5 shadow-[0_14px_30px_-12px_rgba(170,104,40,0.18)]">
-                <div className="flex items-center gap-3.5">
-                  <CloudSyncIllustration className="w-16 h-16 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-[#D97706] dark:text-amber-400">
-                      حساب خانواده کودک نابغه
-                    </p>
-                    <h2 className="text-lg sm:text-xl font-black text-[#3B2618] dark:text-white leading-snug">
-                      ورود سریع با شماره موبایل
-                    </h2>
-                  </div>
-                </div>
-
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  با یک شماره موبایل در کمتر از چند ثانیه وارد شوید؛ ستاره‌ها، پروفایل فرزندان، مدال‌ها و سفارش‌های شما به‌صورت امن بین موبایل و وب ذخیره می‌شوند.
-                </p>
-
-                <div className="space-y-2.5">
-                  <div className="text-xs font-black text-[#6E3D1C] dark:text-amber-200">
-                    مقایسه حساب کاربری و حالت مهمان
-                  </div>
-
-                  <div className="rounded-2xl bg-[#EEF8EC] dark:bg-emerald-950/30 border border-[#BCE5B4] dark:border-emerald-800/60 p-3.5 space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-black text-[#1E6B19] dark:text-emerald-300">
-                      <ShieldCheck className="w-4 h-4 shrink-0" />
-                      <span>امکانات با ورود به حساب کاربری</span>
-                    </div>
-                    <ul className="space-y-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300">
-                      <li className="flex items-center gap-2">
-                        <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                        <span>ثبت رکورد کودک در جدول قهرمانان (لیدربورد)</span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <ShoppingBag className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>باز کردن ترم‌های جدید، خرید از فروشگاه و پیگیری سفارش</span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <Headphones className="w-3.5 h-3.5 text-[#5472EB] shrink-0" />
-                        <span>ذخیره ابری پیشرفت روی همه دستگاه‌ها و پشتیبانی تیکتی</span>
-                      </li>
-                    </ul>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#FFF6EB] dark:bg-slate-800/70 border border-[#EEDCC5] dark:border-slate-700 p-3.5 space-y-1.5">
-                    <div className="flex items-center gap-2 text-xs font-black text-[#783F1D] dark:text-amber-200">
-                      <Compass className="w-4 h-4 shrink-0 text-[#E07C47]" />
-                      <span>امکانات حالت مهمان (بدون نیاز به ثبت‌نام)</span>
-                    </div>
-                    <p className="text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-400 leading-relaxed">
-                      بازدید کامل صفحه اصلی · ترم اول رایگان · تمرین چرتکه · بازی‌های شاد · چرتکه سه‌بعدی تمام‌صفحه · مشاهده لیدربورد و فروشگاه
-                    </p>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Right Auth Card with 3D Peeking Characters + OTP / Password + Guest CTA */}
-            <div className={embedded ? 'space-y-4' : 'lg:col-span-7 space-y-4'}>
+          <div className="max-w-[460px] mx-auto space-y-4">
+            {/* 1. Welcome Text First */}
+            <div className="pt-1 text-center space-y-1">
+              <div className="inline-flex items-center justify-center">
+                <Crown className="w-7 h-7 text-amber-400 fill-amber-300 drop-shadow-xs" />
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-black text-[#15429E] dark:text-sky-200 drop-shadow-[0_1px_0_rgba(255,255,255,0.85)] dark:drop-shadow-none">
+                خوش برگشتی!
+              </h2>
+              <p className="text-xs sm:text-sm font-bold text-[#1E4B9E]/85 dark:text-slate-300">
+                برای ادامه ماجراجویی چرتکه وارد شو
+              </p>
               {authReasonMessage && (
-                <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/50 border-2 border-amber-300 dark:border-amber-700 p-3.5 flex items-start gap-2.5 text-xs sm:text-sm font-extrabold text-amber-950 dark:text-amber-100 shadow-sm">
-                  <Sparkles className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                <div className="mt-2 rounded-2xl bg-amber-50/95 dark:bg-amber-950/50 border-2 border-amber-300 dark:border-amber-700 p-3 flex items-start gap-2 text-right text-xs font-extrabold text-amber-950 dark:text-amber-100 shadow-sm">
+                  <Sparkles className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                   <span className="leading-relaxed">{authReasonMessage}</span>
                 </div>
               )}
+            </div>
 
-              {/* Storybook Header + Peeking Characters directly atop white login card (Standalone) */}
-              {!embedded && (
-                <div className="pt-1">
-                  <div className="text-center space-y-1 mb-2.5">
-                    <div className="inline-flex items-center justify-center">
-                      <Crown className="w-7 h-7 text-amber-400 fill-amber-300 drop-shadow-xs" />
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-black text-[#15429E] dark:text-sky-200 drop-shadow-[0_1px_0_rgba(255,255,255,0.85)] dark:drop-shadow-none">
-                      خوش برگشتی!
-                    </h2>
-                    <p className="text-xs sm:text-sm font-bold text-[#1E4B9E]/85 dark:text-slate-300">
-                      برای ادامه ماجراجویی چرتکه وارد شو
-                    </p>
-                  </div>
+            {/* 2. Illustration Image Second */}
+            <div className="relative mx-auto max-w-[380px] rounded-t-[28px] overflow-hidden border-2 border-b-0 border-white/80 dark:border-slate-700 shadow-sm">
+              <img
+                src={loginPeekImg}
+                alt="کودک شاد و جغد مهربان بالای کارت ورود"
+                referrerPolicy="no-referrer"
+                className="w-full h-44 sm:h-48 object-cover object-top"
+              />
+            </div>
 
-                  <div className="relative mx-auto max-w-[380px] rounded-t-[28px] overflow-hidden border-2 border-b-0 border-white/80 dark:border-slate-700 shadow-sm">
-                    <img
-                      src={loginPeekImg}
-                      alt="کودک شاد و جغد مهربان بالای کارت ورود"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-44 sm:h-48 object-cover object-top"
-                    />
-                  </div>
-                </div>
-              )}
+            {/* 3. Login & Registration Form Third */}
+            <section className="relative z-10 -mt-7 rounded-[32px] bg-white dark:bg-slate-900 border-2 border-white dark:border-slate-800 border-b-4 border-b-[#C9DDF6] dark:border-b-slate-700 shadow-[0_20px_44px_-14px_rgba(37,99,235,0.22)] overflow-hidden">
+              <div className="grid grid-cols-2 bg-[#EFF5FD] dark:bg-slate-800 p-1.5 gap-1.5 border-b border-[#DCE7F7] dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('otp');
+                    resetForgotPasswordFlow();
+                    setErrorMsg(null);
+                  }}
+                  className={`min-h-[46px] px-2.5 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                    authTab === 'otp'
+                      ? 'bg-[#2574F5] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/50'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <span>ورود / ثبت‌نام با موبایل</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('password');
+                    resetForgotPasswordFlow();
+                    setErrorMsg(null);
+                  }}
+                  className={`min-h-[46px] px-2.5 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                    authTab === 'password'
+                      ? 'bg-[#2574F5] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/50'
+                  }`}
+                >
+                  <KeyRound className="w-4 h-4 shrink-0" />
+                  <span>ورود با رمز عبور</span>
+                </button>
+              </div>
 
-              {/* Quick Mobile + SMS.ir OTP Auth (Default) & Password Login */}
-              <section
-                className={`relative z-10 rounded-[32px] bg-white dark:bg-slate-900 border-2 border-white dark:border-slate-800 border-b-4 border-b-[#C9DDF6] dark:border-b-slate-700 shadow-[0_20px_44px_-14px_rgba(37,99,235,0.22)] overflow-hidden ${
-                  !embedded ? '-mt-7' : ''
-                }`}
-              >
-                <div className="grid grid-cols-2 bg-[#EFF5FD] dark:bg-slate-800 p-1.5 gap-1.5 border-b border-[#DCE7F7] dark:border-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthTab('otp');
-                      setErrorMsg(null);
-                    }}
-                    className={`min-h-[46px] px-2.5 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                      authTab === 'otp'
-                        ? 'bg-[#2574F5] text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/50'
-                    }`}
-                  >
-                    <Smartphone className="w-4 h-4 shrink-0" />
-                    <span>ورود / ثبت‌نام با موبایل</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthTab('password');
-                      setErrorMsg(null);
-                    }}
-                    className={`min-h-[46px] px-2.5 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                      authTab === 'password'
-                        ? 'bg-[#2574F5] text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/50'
-                    }`}
-                  >
-                    <KeyRound className="w-4 h-4 shrink-0" />
-                    <span>ورود با رمز عبور</span>
-                  </button>
-                </div>
-
-                {authTab === 'otp' ? (
-                  <div className="p-5 sm:p-6 space-y-4">
-                    <div className="rounded-2xl bg-[#F4F8FF] dark:bg-slate-800/70 border border-[#DCE7FB] dark:border-slate-700 p-3.5 text-xs font-bold text-[#1E4B9E] dark:text-slate-300 leading-relaxed">
-                      بدون نیاز به رمز عبور و فرم طولانی! فقط شماره موبایل خود را وارد کنید تا کد تایید یک‌بارمصرف برایتان پیامک شود.
-                    </div>
-
-                    {!otpSent ? (
-                      <form onSubmit={handleSendOtp} noValidate className="space-y-4">
-                        <div>
-                          <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
-                            شماره موبایل (۱۱ رقم با شروع ۰۹)
-                          </label>
-                          <div
-                            className={`flex items-center gap-2.5 p-1.5 rounded-full border-2 bg-[#F2F6FC] dark:bg-slate-800 transition-colors ${
-                              otpMobile.trim() && !isValidIranMobile(otpMobile)
-                                ? 'border-rose-400 dark:border-rose-500'
-                                : 'border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5]'
+              {authTab === 'otp' ? (
+                <div className="p-5 sm:p-6 space-y-4">
+                  {!otpSent ? (
+                    <form onSubmit={handleSendOtp} noValidate className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                          شماره موبایل (۱۱ رقم با شروع ۰۹)
+                        </label>
+                        <div
+                          className={`flex items-center gap-2.5 p-1.5 rounded-full border-2 bg-[#F2F6FC] dark:bg-slate-800 transition-colors ${
+                            otpMobile.trim() && !isValidIranMobile(otpMobile)
+                              ? 'border-rose-400 dark:border-rose-500'
+                              : 'border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5]'
+                          }`}
+                        >
+                          <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
+                            <Smartphone className="w-5 h-5" />
+                          </span>
+                          <LatinDigitInput
+                            type="text"
+                            inputMode="tel"
+                            autoComplete="tel"
+                            dir="ltr"
+                            transformMode="mobile"
+                            value={otpMobile}
+                            onValueChange={setOtpMobile}
+                            placeholder="09123456789"
+                            className="flex-1 min-h-[42px] px-3 bg-transparent text-base font-extrabold tracking-wider text-slate-900 dark:text-white text-center tabular-nums focus:outline-none"
+                          />
+                        </div>
+                        {otpMobile.trim() && (
+                          <p
+                            className={`text-[11px] font-bold mt-1.5 ${
+                              isValidIranMobile(otpMobile)
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
                             }`}
                           >
-                            <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
-                              <Smartphone className="w-5 h-5" />
-                            </span>
-                            <LatinDigitInput
-                              type="text"
-                              inputMode="tel"
-                              autoComplete="tel"
-                              dir="ltr"
-                              transformMode="mobile"
-                              value={otpMobile}
-                              onValueChange={setOtpMobile}
-                              placeholder="09123456789"
-                              className="flex-1 min-h-[42px] px-3 bg-transparent text-base font-extrabold tracking-wider text-slate-900 dark:text-white text-center tabular-nums focus:outline-none"
-                            />
-                          </div>
-                          {otpMobile.trim() && (
-                            <p
-                              className={`text-[11px] font-bold mt-1.5 ${
-                                isValidIranMobile(otpMobile)
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-rose-600 dark:text-rose-400'
-                              }`}
-                            >
-                              {isValidIranMobile(otpMobile)
-                                ? `شماره موبایل آماده ارسال کد است (${normalizeIranMobile(otpMobile)})`
-                                : 'شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.'}
-                            </p>
-                          )}
-                        </div>
+                            {isValidIranMobile(otpMobile)
+                              ? `شماره موبایل آماده ارسال کد است (${normalizeIranMobile(otpMobile)})`
+                              : 'شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.'}
+                          </p>
+                        )}
+                      </div>
 
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full min-h-[54px] rounded-full bg-[#2574F5] hover:bg-[#1963DE] border-b-4 border-[#144CB2] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                      >
+                        {loading ? (
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        ) : (
+                          <Smartphone className="w-5 h-5" />
+                        )}
+                        <span>دریافت کد تایید پیامکی</span>
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleVerifyOtp} noValidate className="space-y-4">
+                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#EFF6FF] dark:bg-slate-800 border border-sky-200 dark:border-slate-700 px-3.5 py-2.5 text-xs">
+                        <span className="font-bold text-slate-700 dark:text-slate-200">
+                          کد ۶ رقمی به{' '}
+                          <strong dir="ltr" className="font-mono text-[#1E4B9E] dark:text-sky-300 tabular-nums">
+                            {otpTargetMobile || normalizeIranMobile(otpMobile)}
+                          </strong>{' '}
+                          ارسال شد
+                        </span>
                         <button
-                          type="submit"
-                          disabled={loading}
-                          className="w-full min-h-[54px] rounded-full bg-[#2574F5] hover:bg-[#1963DE] border-b-4 border-[#144CB2] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                          type="button"
+                          onClick={() => {
+                            setOtpSent(false);
+                            setOtpCode('');
+                            setErrorMsg(null);
+                            setStatusMsg(null);
+                          }}
+                          className="font-extrabold text-[#2574F5] hover:underline shrink-0 whitespace-nowrap"
                         >
-                          {loading ? (
-                            <Loader2 className="w-5 h-5 animate-spin" />
-                          ) : (
-                            <Smartphone className="w-5 h-5" />
-                          )}
-                          <span>دریافت کد تایید پیامکی</span>
+                          تغییر شماره
                         </button>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleVerifyOtp} noValidate className="space-y-4">
-                        <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#EFF6FF] dark:bg-slate-800 border border-sky-200 dark:border-slate-700 px-3.5 py-2.5 text-xs">
-                          <span className="font-bold text-slate-700 dark:text-slate-200">
-                            کد ۶ رقمی به{' '}
-                            <strong dir="ltr" className="font-mono text-[#1E4B9E] dark:text-sky-300 tabular-nums">
-                              {otpTargetMobile || normalizeIranMobile(otpMobile)}
-                            </strong>{' '}
-                            ارسال شد
+                      </div>
+
+                      {/* Visual 6-digit OTP indicator boxes synced with accessible input */}
+                      <div className="space-y-2">
+                        <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                          کد تایید ۶ رقمی پیامک‌شده
+                        </label>
+                        <div dir="ltr" aria-hidden="true" className="grid grid-cols-6 gap-2">
+                          {Array.from({ length: 6 }).map((_, idx) => {
+                            const char = otpCode[idx] || '';
+                            const isCurrent = otpCode.length === idx;
+                            return (
+                              <div
+                                key={idx}
+                                className={`h-12 rounded-2xl border-2 flex items-center justify-center font-mono text-lg font-black tabular-nums transition-all ${
+                                  char
+                                    ? 'bg-[#EEF8EC] dark:bg-emerald-950/40 border-[#4BB543] text-[#1E6B19] dark:text-emerald-300'
+                                    : isCurrent
+                                    ? 'bg-white dark:bg-slate-800 border-[#2574F5] text-slate-400'
+                                    : 'bg-[#F2F6FC] dark:bg-slate-800/70 border-[#E1EAF8] dark:border-slate-700 text-slate-400'
+                                }`}
+                              >
+                                {char || '•'}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <LatinDigitInput
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          dir="ltr"
+                          transformMode="digits-only"
+                          value={otpCode}
+                          onValueChange={(val) => setOtpCode(val.slice(0, 6))}
+                          placeholder="کد ۶ رقمی را وارد کنید"
+                          className="w-full min-h-[50px] px-4 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 bg-[#F2F6FC] dark:bg-slate-800 text-xl font-mono font-extrabold tracking-[0.35em] text-center text-slate-900 dark:text-white tabular-nums"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-400">
+                        {resendCountdown > 0 ? (
+                          <span className="tabular-nums">
+                            ارسال مجدد کد تا {formatNumber(resendCountdown, digitMode)} ثانیه دیگر
                           </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void handleSendOtp()}
+                            className="font-extrabold text-[#2574F5] hover:underline disabled:opacity-50"
+                          >
+                            ارسال مجدد کد تایید
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full min-h-[54px] rounded-full bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                      >
+                        {loading ? (
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-5 h-5" />
+                        )}
+                        <span>تایید کد و ورود به حساب</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+              ) : forgotStep === 'none' ? (
+                <form onSubmit={handleLogin} noValidate className="p-5 sm:p-6 space-y-4">
+                  <div>
+                    <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                      شماره موبایل، نام کاربری یا ایمیل
+                    </label>
+                    <div className="flex items-center gap-2.5 p-1.5 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5] bg-[#F2F6FC] dark:bg-slate-800">
+                      <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <User className="w-5 h-5" />
+                      </span>
+                      <LatinDigitInput
+                        type="text"
+                        inputMode="text"
+                        autoComplete="username"
+                        dir="ltr"
+                        transformMode="latin-digits"
+                        value={identifier}
+                        onValueChange={setIdentifier}
+                        placeholder="09123456789 یا parent@example.com"
+                        className="flex-1 min-h-[42px] px-3 bg-transparent text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                        رمز عبور
+                      </label>
+                      <button
+                        type="button"
+                        onClick={openForgotPasswordFlow}
+                        className="text-xs font-extrabold text-[#2574F5] hover:underline"
+                      >
+                        فراموشی رمز عبور؟
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2.5 p-1.5 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5] bg-[#F2F6FC] dark:bg-slate-800">
+                      <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <Lock className="w-5 h-5" />
+                      </span>
+                      <LatinDigitInput
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        dir="ltr"
+                        transformMode="latin-digits"
+                        value={password}
+                        onValueChange={setPassword}
+                        placeholder="••••••••"
+                        className="flex-1 min-h-[42px] px-3 bg-transparent text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'}
+                        className="w-10 h-10 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-colors shrink-0"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full min-h-[54px] rounded-full bg-[#2574F5] hover:bg-[#1963DE] border-b-4 border-[#144CB2] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                  >
+                    {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <LogIn className="w-5 h-5" />}
+                    <span>ورود به حساب کاربری</span>
+                  </button>
+                </form>
+              ) : (
+                <div className="p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#EFF6FF] dark:bg-slate-800 border border-[#C9DDF6] dark:border-slate-700 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-[#2574F5] shrink-0" />
+                      <span className="text-xs font-black text-[#15429E] dark:text-sky-300">
+                        بازیابی و تنظیم رمز عبور جدید
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetForgotPasswordFlow();
+                        setErrorMsg(null);
+                        setStatusMsg(null);
+                      }}
+                      className="text-xs font-extrabold text-[#2574F5] hover:underline shrink-0"
+                    >
+                      بازگشت به ورود
+                    </button>
+                  </div>
+
+                  {forgotStep === 'mobile' && (
+                    <form onSubmit={handleForgotSendOtp} noValidate className="space-y-4">
+                      <p className="text-xs font-bold text-slate-600 dark:text-slate-300 leading-relaxed">
+                        شماره موبایلی که با آن ثبت‌نام کرده‌اید را وارد کنید تا کد تایید پیامکی برایتان ارسال شود.
+                      </p>
+
+                      <div>
+                        <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                          شماره موبایل حساب کاربری
+                        </label>
+                        <div
+                          className={`flex items-center gap-2.5 p-1.5 rounded-full border-2 bg-[#F2F6FC] dark:bg-slate-800 transition-colors ${
+                            fpMobile.trim() && !isValidIranMobile(fpMobile)
+                              ? 'border-rose-400 dark:border-rose-500'
+                              : 'border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5]'
+                          }`}
+                        >
+                          <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
+                            <Smartphone className="w-5 h-5" />
+                          </span>
+                          <LatinDigitInput
+                            type="text"
+                            inputMode="tel"
+                            autoComplete="tel"
+                            dir="ltr"
+                            transformMode="mobile"
+                            value={fpMobile}
+                            onValueChange={(val) => {
+                              setFpMobile(val);
+                              if (fpUserMissing) setFpUserMissing(false);
+                            }}
+                            placeholder="09123456789"
+                            className="flex-1 min-h-[42px] px-3 bg-transparent text-base font-extrabold tracking-wider text-slate-900 dark:text-white text-center tabular-nums focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {fpUserMissing && (
+                        <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-300 dark:border-amber-700 p-3 space-y-2.5">
+                          <p className="text-xs font-extrabold text-amber-950 dark:text-amber-200 leading-relaxed">
+                            این شماره موبایل هنوز در سیستم ثبت‌نام نشده است. لطفاً ابتدا از بخش ثبت‌نام با موبایل وارد شوید.
+                          </p>
                           <button
                             type="button"
                             onClick={() => {
-                              setOtpSent(false);
-                              setOtpCode('');
+                              const cleaned = normalizeIranMobile(fpMobile);
+                              if (isValidIranMobile(cleaned)) {
+                                setOtpMobile(cleaned);
+                              }
+                              resetForgotPasswordFlow();
                               setErrorMsg(null);
                               setStatusMsg(null);
+                              setAuthTab('otp');
                             }}
-                            className="font-extrabold text-[#2574F5] hover:underline shrink-0 whitespace-nowrap"
+                            className="w-full min-h-[42px] rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5"
                           >
-                            تغییر شماره
+                            <Smartphone className="w-4 h-4" />
+                            <span>رفتن به ثبت‌نام با شماره موبایل</span>
                           </button>
                         </div>
+                      )}
 
-                        {/* Visual 6-digit OTP indicator boxes synced with accessible input */}
-                        <div className="space-y-2">
-                          <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300">
-                            کد تایید ۶ رقمی پیامک‌شده
-                          </label>
-                          <div dir="ltr" aria-hidden="true" className="grid grid-cols-6 gap-2">
-                            {Array.from({ length: 6 }).map((_, idx) => {
-                              const char = otpCode[idx] || '';
-                              const isCurrent = otpCode.length === idx;
-                              return (
-                                <div
-                                  key={idx}
-                                  className={`h-12 rounded-2xl border-2 flex items-center justify-center font-mono text-lg font-black tabular-nums transition-all ${
-                                    char
-                                      ? 'bg-[#EEF8EC] dark:bg-emerald-950/40 border-[#4BB543] text-[#1E6B19] dark:text-emerald-300'
-                                      : isCurrent
-                                      ? 'bg-white dark:bg-slate-800 border-[#2574F5] text-slate-400'
-                                      : 'bg-[#F2F6FC] dark:bg-slate-800/70 border-[#E1EAF8] dark:border-slate-700 text-slate-400'
-                                  }`}
-                                >
-                                  {char || '•'}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <LatinDigitInput
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            dir="ltr"
-                            transformMode="digits-only"
-                            value={otpCode}
-                            onValueChange={(val) => setOtpCode(val.slice(0, 6))}
-                            placeholder="کد ۶ رقمی را وارد کنید"
-                            className="w-full min-h-[50px] px-4 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 bg-[#F2F6FC] dark:bg-slate-800 text-xl font-mono font-extrabold tracking-[0.35em] text-center text-slate-900 dark:text-white tabular-nums"
-                          />
-                        </div>
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full min-h-[54px] rounded-full bg-[#2574F5] hover:bg-[#1963DE] border-b-4 border-[#144CB2] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                      >
+                        {loading ? (
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        ) : (
+                          <Smartphone className="w-5 h-5" />
+                        )}
+                        <span>ارسال کد بازیابی رمز عبور</span>
+                      </button>
+                    </form>
+                  )}
 
-                        <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-400">
-                          {resendCountdown > 0 ? (
-                            <span className="tabular-nums">
-                              ارسال مجدد کد تا {formatNumber(resendCountdown, digitMode)} ثانیه دیگر
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={loading}
-                              onClick={() => void handleSendOtp()}
-                              className="font-extrabold text-[#2574F5] hover:underline disabled:opacity-50"
-                            >
-                              ارسال مجدد کد تایید
-                            </button>
-                          )}
-                        </div>
-
-                        <button
-                          type="submit"
-                          disabled={loading}
-                          className="w-full min-h-[54px] rounded-full bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
-                        >
-                          {loading ? (
-                            <Loader2 className="w-5 h-5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="w-5 h-5" />
-                          )}
-                          <span>تایید کد و ورود به حساب</span>
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                ) : (
-                  <form onSubmit={handleLogin} noValidate className="p-5 sm:p-6 space-y-4">
-                    <div>
-                      <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
-                        شماره موبایل، نام کاربری یا ایمیل
-                      </label>
-                      <div className="flex items-center gap-2.5 p-1.5 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5] bg-[#F2F6FC] dark:bg-slate-800">
-                        <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
-                          <User className="w-5 h-5" />
+                  {forgotStep === 'code' && (
+                    <form onSubmit={handleForgotVerifyOtp} noValidate className="space-y-4">
+                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#EFF6FF] dark:bg-slate-800 border border-sky-200 dark:border-slate-700 px-3.5 py-2.5 text-xs">
+                        <span className="font-bold text-slate-700 dark:text-slate-200">
+                          کد ۶ رقمی به{' '}
+                          <strong dir="ltr" className="font-mono text-[#1E4B9E] dark:text-sky-300 tabular-nums">
+                            {normalizeIranMobile(fpMobile)}
+                          </strong>{' '}
+                          ارسال شد
                         </span>
-                        <LatinDigitInput
-                          type="text"
-                          inputMode="text"
-                          autoComplete="username"
-                          dir="ltr"
-                          transformMode="latin-digits"
-                          value={identifier}
-                          onValueChange={setIdentifier}
-                          placeholder="09123456789 یا parent@example.com"
-                          className="flex-1 min-h-[42px] px-3 bg-transparent text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
-                        رمز عبور
-                      </label>
-                      <div className="flex items-center gap-2.5 p-1.5 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5] bg-[#F2F6FC] dark:bg-slate-800">
-                        <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
-                          <Lock className="w-5 h-5" />
-                        </span>
-                        <LatinDigitInput
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="current-password"
-                          dir="ltr"
-                          transformMode="latin-digits"
-                          value={password}
-                          onValueChange={setPassword}
-                          placeholder="••••••••"
-                          className="flex-1 min-h-[42px] px-3 bg-transparent text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
-                        />
                         <button
                           type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'}
-                          className="w-10 h-10 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-colors shrink-0"
+                          onClick={() => {
+                            setForgotStep('mobile');
+                            setFpCode('');
+                            setErrorMsg(null);
+                            setStatusMsg(null);
+                          }}
+                          className="font-extrabold text-[#2574F5] hover:underline shrink-0"
                         >
-                          {showPassword ? (
-                            <EyeOff className="w-4 h-4" />
-                          ) : (
-                            <Eye className="w-4 h-4" />
-                          )}
+                          تغییر شماره
                         </button>
                       </div>
-                    </div>
 
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="w-full min-h-[54px] rounded-full bg-[#2574F5] hover:bg-[#1963DE] border-b-4 border-[#144CB2] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
-                    >
-                      {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <LogIn className="w-5 h-5" />}
-                      <span>ورود به حساب کاربری</span>
-                    </button>
-                  </form>
-                )}
-              </section>
+                      <div className="space-y-2">
+                        <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                          کد تایید ۶ رقمی پیامک‌شده
+                        </label>
+                        <div dir="ltr" aria-hidden="true" className="grid grid-cols-6 gap-2">
+                          {Array.from({ length: 6 }).map((_, idx) => {
+                            const char = fpCode[idx] || '';
+                            const isCurrent = fpCode.length === idx;
+                            return (
+                              <div
+                                key={idx}
+                                className={`h-12 rounded-2xl border-2 flex items-center justify-center font-mono text-lg font-black tabular-nums transition-all ${
+                                  char
+                                    ? 'bg-[#EEF8EC] dark:bg-emerald-950/40 border-[#4BB543] text-[#1E6B19] dark:text-emerald-300'
+                                    : isCurrent
+                                    ? 'bg-white dark:bg-slate-800 border-[#2574F5] text-slate-400'
+                                    : 'bg-[#F2F6FC] dark:bg-slate-800/70 border-[#E1EAF8] dark:border-slate-700 text-slate-400'
+                                }`}
+                              >
+                                {char || '•'}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <LatinDigitInput
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          dir="ltr"
+                          transformMode="digits-only"
+                          value={fpCode}
+                          onValueChange={(val) => setFpCode(val.slice(0, 6))}
+                          placeholder="کد ۶ رقمی را وارد کنید"
+                          className="w-full min-h-[50px] px-4 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 bg-[#F2F6FC] dark:bg-slate-800 text-xl font-mono font-extrabold tracking-[0.35em] text-center text-slate-900 dark:text-white tabular-nums"
+                        />
+                      </div>
 
-              {/* Prominent Guest Mode Option */}
-              {onContinueAsGuest && (
-                <section className="rounded-[28px] bg-white/95 dark:bg-slate-900/95 border-2 border-white dark:border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-                  <div className="min-w-0">
-                    <div className="text-xs sm:text-sm font-black text-[#15429E] dark:text-white">
-                      {isGuestMode
-                        ? 'ادامه کار با حالت مهمان'
-                        : 'می‌خواهید ابتدا بدون ثبت‌نام محیط برنامه را ببینید؟'}
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-400">
+                        {fpResendCountdown > 0 ? (
+                          <span className="tabular-nums">
+                            ارسال مجدد کد تا {formatNumber(fpResendCountdown, digitMode)} ثانیه دیگر
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void handleForgotSendOtp()}
+                            className="font-extrabold text-[#2574F5] hover:underline disabled:opacity-50"
+                          >
+                            ارسال مجدد کد تایید
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full min-h-[54px] rounded-full bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                      >
+                        {loading ? (
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-5 h-5" />
+                        )}
+                        <span>تایید کد و ادامه</span>
+                      </button>
+                    </form>
+                  )}
+
+                  {forgotStep === 'new_password' && (
+                    <form onSubmit={handleForgotResetPassword} noValidate className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                          رمز عبور جدید (حداقل ۶ کاراکتر)
+                        </label>
+                        <div className="flex items-center gap-2.5 p-1.5 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5] bg-[#F2F6FC] dark:bg-slate-800">
+                          <span className="w-10 h-10 rounded-full bg-[#2574F5] text-white flex items-center justify-center shrink-0 shadow-xs">
+                            <Lock className="w-5 h-5" />
+                          </span>
+                          <LatinDigitInput
+                            type={fpShowNewPass ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            dir="ltr"
+                            transformMode="latin-digits"
+                            value={fpNewPassword}
+                            onValueChange={setFpNewPassword}
+                            placeholder="••••••••"
+                            className="flex-1 min-h-[42px] px-3 bg-transparent text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setFpShowNewPass((prev) => !prev)}
+                            aria-label={fpShowNewPass ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'}
+                            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-colors shrink-0"
+                          >
+                            {fpShowNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                          تایید رمز عبور جدید
+                        </label>
+                        <div className="flex items-center gap-2.5 p-1.5 rounded-full border-2 border-[#E1EAF8] dark:border-slate-700 focus-within:border-[#2574F5] bg-[#F2F6FC] dark:bg-slate-800">
+                          <span className="w-10 h-10 rounded-full bg-[#4BB543] text-white flex items-center justify-center shrink-0 shadow-xs">
+                            <ShieldCheck className="w-5 h-5" />
+                          </span>
+                          <LatinDigitInput
+                            type={fpShowConfirmPass ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            dir="ltr"
+                            transformMode="latin-digits"
+                            value={fpConfirmPassword}
+                            onValueChange={setFpConfirmPassword}
+                            placeholder="••••••••"
+                            className="flex-1 min-h-[42px] px-3 bg-transparent text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setFpShowConfirmPass((prev) => !prev)}
+                            aria-label={fpShowConfirmPass ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'}
+                            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-colors shrink-0"
+                          >
+                            {fpShowConfirmPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full min-h-[54px] rounded-full bg-[#4BB543] hover:bg-[#41A23A] border-b-4 border-[#2E8228] active:border-b-0 active:translate-y-0.5 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60 transition-all shadow-md whitespace-nowrap"
+                      >
+                        {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
+                        <span>ثبت رمز عبور جدید</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Optional Compact Guest Action */}
+            {onContinueAsGuest && (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={onContinueAsGuest}
+                  className="min-h-[46px] px-6 rounded-full bg-white/95 hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-slate-700 border-2 border-[#EEDCC5] dark:border-slate-700 text-[#6D3B19] dark:text-amber-200 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs active:translate-y-0.5 transition-all"
+                >
+                  <UserCheck className="w-4 h-4 text-[#E07C47]" />
+                  <span>{isGuestMode ? 'ادامه به عنوان مهمان' : 'ورود به عنوان مهمان'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* 4. Help Icon Toggle Below the Form — Reveals Full Explanations on Tap */}
+            <div className="pt-1 flex flex-col items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowLoginHelp((prev) => !prev)}
+                aria-expanded={showLoginHelp}
+                aria-label={showLoginHelp ? 'بستن راهنمای ورود و ثبت‌نام' : 'نمایش راهنمای ورود و ثبت‌نام'}
+                title="راهنمای ورود و ثبت‌نام"
+                className={`w-12 h-12 rounded-full border-2 border-b-4 flex items-center justify-center transition-all shadow-sm active:translate-y-0.5 ${
+                  showLoginHelp
+                    ? 'bg-[#2574F5] text-white border-[#144CB2]'
+                    : 'bg-white/95 hover:bg-white dark:bg-slate-800 dark:hover:bg-slate-700 text-[#15429E] dark:text-sky-300 border-[#C9DDF6] dark:border-slate-700'
+                }`}
+              >
+                <HelpCircle className="w-6 h-6" />
+              </button>
+
+              {showLoginHelp && (
+                <section className="w-full rounded-3xl bg-gradient-to-b from-[#FFF9EE] to-white dark:from-slate-900 dark:to-slate-900 border-2 border-[#EEDCC5] dark:border-slate-800 border-b-4 border-b-[#DFC6A8] dark:border-b-slate-700 p-5 space-y-4 shadow-[0_14px_30px_-12px_rgba(170,104,40,0.18)] animate-fadeIn">
+                  <div className="flex items-center gap-3.5">
+                    <CloudSyncIllustration className="w-14 h-14 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-[#D97706] dark:text-amber-400">
+                        راهنمای حساب خانواده کودک نابغه
+                      </p>
+                      <h3 className="text-base sm:text-lg font-black text-[#3B2618] dark:text-white leading-snug">
+                        ورود سریع با شماره موبایل
+                      </h3>
                     </div>
-                    <p className="text-[11px] sm:text-xs font-bold text-slate-500 dark:text-slate-400 mt-0.5">
-                      صفحه اصلی، ترم اول، بازی‌ها و چرتکه سه‌بعدی در دسترس شماست.
-                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onContinueAsGuest}
-                    className="min-h-[48px] px-5 rounded-full bg-[#FFF6EB] hover:bg-amber-100 dark:bg-slate-800 dark:hover:bg-slate-700 border-2 border-[#EEDCC5] dark:border-slate-700 text-[#6D3B19] dark:text-amber-200 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap active:translate-y-0.5 transition-all"
-                  >
-                    <UserCheck className="w-4 h-4 text-[#E07C47]" />
-                    <span>ورود به عنوان مهمان</span>
-                  </button>
+
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-semibold">
+                    بدون نیاز به رمز عبور و فرم طولانی! فقط شماره موبایل خود را وارد کنید تا کد تایید یک‌بارمصرف برایتان پیامک شود؛ ستاره‌ها، پروفایل فرزندان، مدال‌ها و سفارش‌های شما به‌صورت امن بین موبایل و وب ذخیره می‌شوند.
+                  </p>
+
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-black text-[#6E3D1C] dark:text-amber-200">
+                      مقایسه حساب کاربری و حالت مهمان
+                    </div>
+
+                    <div className="rounded-2xl bg-[#EEF8EC] dark:bg-emerald-950/30 border border-[#BCE5B4] dark:border-emerald-800/60 p-3.5 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-black text-[#1E6B19] dark:text-emerald-300">
+                        <ShieldCheck className="w-4 h-4 shrink-0" />
+                        <span>امکانات با ورود به حساب کاربری</span>
+                      </div>
+                      <ul className="space-y-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <li className="flex items-center gap-2">
+                          <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span>ثبت رکورد کودک در جدول قهرمانان (لیدربورد)</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <ShoppingBag className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>باز کردن ترم‌های جدید، خرید از فروشگاه و پیگیری سفارش</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <Headphones className="w-3.5 h-3.5 text-[#5472EB] shrink-0" />
+                          <span>ذخیره ابری پیشرفت روی همه دستگاه‌ها و پشتیبانی تیکتی</span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#FFF6EB] dark:bg-slate-800/70 border border-[#EEDCC5] dark:border-slate-700 p-3.5 space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs font-black text-[#783F1D] dark:text-amber-200">
+                        <Compass className="w-4 h-4 shrink-0 text-[#E07C47]" />
+                        <span>امکانات حالت مهمان (بدون نیاز به ثبت‌نام)</span>
+                      </div>
+                      <p className="text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-400 leading-relaxed">
+                        بازدید کامل صفحه اصلی · ترم اول رایگان · تمرین چرتکه · بازی‌های شاد · چرتکه سه‌بعدی تمام‌صفحه · مشاهده لیدربورد و فروشگاه
+                      </p>
+                    </div>
+                  </div>
                 </section>
               )}
             </div>
